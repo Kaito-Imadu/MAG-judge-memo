@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
-import type { Apparatus } from '../types';
+import type { Apparatus, ECutRule } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
 
@@ -29,6 +29,7 @@ function drawThumbnail(
   rec: MemoRecord | undefined,
   apparatus: Apparatus,
   eJudgeCount: number,
+  eCutRule: ECutRule | undefined,
   vaultImg: HTMLImageElement | null,
 ) {
   const c = canvas.getContext('2d');
@@ -49,6 +50,7 @@ function drawThumbnail(
     h: srcH,
     apparatus,
     eJudgeCount,
+    eCutRule,
     mode: 'individual',
     athleteName: '',
     strokes: rec?.strokes ?? [],
@@ -80,11 +82,12 @@ function drawThumbnail(
   }
 }
 
-function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete }: {
+function ThumbCard({ page, rec, apparatus, eJudgeCount, eCutRule, vaultImg, isActive, onClick, onDelete }: {
   page: number;
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
+  eCutRule: ECutRule | undefined;
   vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
@@ -94,9 +97,9 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onCl
 
   useEffect(() => {
     if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
+      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, eCutRule, vaultImg);
     }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
+  }, [rec, apparatus, eJudgeCount, eCutRule, vaultImg]);
 
   return (
     <div
@@ -332,6 +335,7 @@ export default function IndividualPage() {
         apparatus={apparatus}
         judgeMode={session.judgeMode}
         eJudgeCount={session.eJudgeCount}
+        eCutRule={session.eCutRule}
         recordId={recordId}
         sessionId={sessionId}
         sessionName={session.name}
@@ -389,6 +393,7 @@ export default function IndividualPage() {
                       rec={rec}
                       apparatus={apparatus}
                       eJudgeCount={0}
+                      eCutRule={session.eCutRule}
                       vaultImg={vaultImg}
                       isActive={page === currentPage}
                       onClick={() => jumpToPage(page)}

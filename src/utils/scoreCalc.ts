@@ -1,16 +1,20 @@
-import type { DigitalScores, Apparatus } from '../types';
+import type { DigitalScores, Apparatus, ECutRule } from '../types';
 
 // E審判数ごとのE決定算出ルール
 // 1〜3人: 全員平均（小数第2位まで）
 // 4〜5人: 高低カット平均（最高1・最低1を除外して残りを平均、小数第3位まで）
 // それ以上は将来拡張用に7-10人=2/2カット相当の規則も入れておく
-export function calcEFinal(eScores: (number | undefined)[]): number | undefined {
+// rule（セッションのカスタム設定）があれば人数別ルールの代わりに高 high・低 low をカット。
+export function calcEFinal(eScores: (number | undefined)[], rule: ECutRule | undefined): number | undefined {
   const valid = eScores.filter((v): v is number => typeof v === 'number');
   if (valid.length === 0) return undefined;
   const n = valid.length;
   const sorted = [...valid].sort((a, b) => a - b);
   let trimmed: number[];
-  if (n <= 3) {
+  if (rule) {
+    // 入力が揃っていない間はカットすると残りがなくなるため全員平均
+    trimmed = n > rule.high + rule.low ? sorted.slice(rule.low, n - rule.high) : sorted;
+  } else if (n <= 3) {
     trimmed = sorted;
   } else if (n <= 6) {
     trimmed = sorted.slice(1, -1);
@@ -53,9 +57,9 @@ export function formatBonus(v: number): string {
 // E決定は eFinalManual があればそれ、なければ eScores から計算。
 // 表示桁数は常に小数第3位まで。最低値は 0.000 にクランプ。
 // apparatus が PH（あん馬）の場合は加点を無視。
-export function calcFinal(s: DigitalScores, apparatus?: Apparatus): number | undefined {
+export function calcFinal(s: DigitalScores, apparatus: Apparatus | undefined, rule: ECutRule | undefined): number | undefined {
   if (typeof s.finalManual === 'number') return Math.max(0, roundN(s.finalManual, 3));
-  const eFinal = typeof s.eFinalManual === 'number' ? s.eFinalManual : calcEFinal(s.e);
+  const eFinal = getEFinal(s, rule);
   if (typeof s.d !== 'number' || typeof eFinal !== 'number') return undefined;
   const nd = typeof s.nd === 'number' ? s.nd : 0;
   const bonus = getBonusValue(s, apparatus);
@@ -67,9 +71,31 @@ export function calcFinal(s: DigitalScores, apparatus?: Apparatus): number | und
 export const FINAL_SCORE_DECIMALS = 3;
 
 // 表示用E決定（手動上書きを反映）
-export function getEFinal(s: DigitalScores): number | undefined {
+export function getEFinal(s: DigitalScores, rule: ECutRule | undefined): number | undefined {
   if (typeof s.eFinalManual === 'number') return s.eFinalManual;
-  return calcEFinal(s.e);
+  return calcEFinal(s.e, rule);
+}
+
+// 人数を変えたときなどに、カット合計が人数-1 を超えないよう詰める
+export function normalizeECutRule(rule: ECutRule | undefined, eJudgeCount: number): ECutRule | undefined {
+  if (!rule) return undefined;
+  const maxTotal = Math.max(0, eJudgeCount - 1);
+  const high = Math.min(Math.max(0, Math.round(rule.high)), maxTotal);
+  const low = Math.min(Math.max(0, Math.round(rule.low)), maxTotal - high);
+  return { high, low };
+}
+
+// セッション一覧などに出す短い説明。標準なら空文字。
+export function formatECutRule(rule: ECutRule | undefined): string {
+  if (!rule) return '';
+  return rule.high === 0 && rule.low === 0 ? 'E全員平均' : `E高${rule.high}低${rule.low}カット`;
+}
+
+// 標準ルールで何人カットされるか（UI の初期値・説明用）
+export function defaultECut(eJudgeCount: number): ECutRule {
+  if (eJudgeCount <= 3) return { high: 0, low: 0 };
+  if (eJudgeCount <= 6) return { high: 1, low: 1 };
+  return { high: 2, low: 2 };
 }
 
 export function emptyScores(eJudgeCount: number): DigitalScores {

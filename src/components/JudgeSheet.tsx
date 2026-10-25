@@ -2,7 +2,7 @@ import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } fr
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import type { Apparatus, DigitalScores } from '../types';
+import type { Apparatus, DigitalScores, ECutRule } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
@@ -27,6 +27,8 @@ interface Props {
   apparatus: Apparatus;
   judgeMode: 'D' | 'E' | 'D/E';
   eJudgeCount: number;
+  // セッションのE決定カスタムカット（未設定なら標準ルール）
+  eCutRule: ECutRule | undefined;
   recordId: string;
   sessionId: string;
   mode: 'trial' | 'competition' | 'individual';
@@ -268,6 +270,7 @@ export default function JudgeSheet({
   apparatus,
   judgeMode,
   eJudgeCount,
+  eCutRule,
   recordId,
   sessionId,
   mode,
@@ -1281,6 +1284,7 @@ export default function JudgeSheet({
         canvasH: h,
         digitalScores: hasAnyScore(digitalScoresRef.current) ? digitalScoresRef.current : undefined,
         digitalAthleteName: digitalAthleteNameRef.current,
+        eCutRule,
       });
       const apparatusShort = APPARATUS_MAP[apparatus].shortName;
       const date = new Date().toISOString().slice(0, 10);
@@ -1397,7 +1401,7 @@ export default function JudgeSheet({
   // 同一セッション・同一種目の他レコードと比べた現時点の順位。
   // 自分の決定点はローカル state から計算するので、保存のデバウンスを待たずに更新される。
   const sessionScores = useSessionScores(sessionId);
-  const liveFinal = calcFinal(digitalScores, apparatus);
+  const liveFinal = calcFinal(digitalScores, apparatus, eCutRule);
   const liveRank = useMemo(() => {
     if (typeof liveFinal !== 'number' || !sessionScores) return null;
     const others = sessionScores.scored
@@ -1693,6 +1697,7 @@ export default function JudgeSheet({
       <ScoreInputBar
         value={digitalScores}
         eJudgeCount={eJudgeCount}
+        eCutRule={eCutRule}
         apparatus={apparatus}
         rank={liveRank}
         onChange={handleScoreChange}

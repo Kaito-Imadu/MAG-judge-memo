@@ -30,6 +30,7 @@ export default function IndividualJudgePage() {
       apparatus={currentApparatus}
       judgeMode={session.judgeMode}
       eJudgeCount={session.eJudgeCount}
+      eCutRule={session.eCutRule}
       recordId={recordId}
       sessionId={sessionId}
       sessionName={session.name}

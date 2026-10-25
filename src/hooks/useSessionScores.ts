@@ -27,16 +27,17 @@ export function useSessionScores(sessionId: string | undefined): SessionScores |
     if (!sessionId) return undefined;
     const records = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
     const rotations = await db.rotations.where('sessionId').equals(sessionId).toArray();
+    const eCutRule = (await db.sessions.get(sessionId))?.eCutRule;
     const scored: ScoredEntry[] = records.map(r => {
       const ds = r.digitalScores;
       const entry: ScoredEntry = {
         record: r,
         d: ds?.d,
-        eFinal: ds ? getEFinal(ds) : undefined,
+        eFinal: ds ? getEFinal(ds, eCutRule) : undefined,
         nd: ds?.nd,
         bonus: ds?.bonus ?? false,
         bonusValue: getBonusValue(ds, r.apparatus),
-        final: ds ? calcFinal(ds, r.apparatus) : undefined,
+        final: ds ? calcFinal(ds, r.apparatus, eCutRule) : undefined,
       };
       return entry;
     });

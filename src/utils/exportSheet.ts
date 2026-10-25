@@ -1,6 +1,6 @@
 import { db } from '../db/database';
 import type { MemoRecord, StrokeData } from '../db/database';
-import type { Apparatus, DigitalScores } from '../types';
+import type { Apparatus, DigitalScores, ECutRule } from '../types';
 import { APPARATUS_MAP } from '../constants/apparatus';
 import { renderSheetCanvas, loadVaultImage, SHEET_SCORE_FOOTER_H } from './renderSheet';
 
@@ -125,6 +125,7 @@ export async function exportAthleteSheet(
   const recordMap = await loadAthleteRecords(sessionId, athleteName);
   const scored = getScoredApparatus(recordMap);
   if (scored.length === 0) return null;
+  const eCutRule = (await db.sessions.get(sessionId))?.eCutRule;
 
   const layout = LAYOUTS[scored.length];
   const { cols, rows } = layout;
@@ -186,6 +187,7 @@ export async function exportAthleteSheet(
       digitalScores: record?.digitalScores,
       digitalAthleteName: record?.digitalAthleteName,
       renderScale: EXPORT_SCALE,
+      eCutRule,
     });
 
     // 縮小してセルに配置
@@ -213,6 +215,7 @@ export async function exportSingleSheet(
 ): Promise<Blob> {
   const recordId = `individual:${sessionId}:${athleteName}:${apparatus}`;
   const record = await db.memoRecords.get(recordId);
+  const eCutRule = (await db.sessions.get(sessionId))?.eCutRule;
 
   const SINGLE_W = 1200;
   const SINGLE_H = 900;
@@ -258,6 +261,7 @@ export async function exportSingleSheet(
     digitalScores: record?.digitalScores,
     digitalAthleteName: record?.digitalAthleteName,
     renderScale: EXPORT_SCALE,
+    eCutRule,
   });
 
   c.drawImage(sheet, 0, HEADER, SINGLE_W, SINGLE_H - HEADER);
@@ -358,6 +362,7 @@ export async function exportCurrentSheetBlob(params: {
   canvasH: number;
   digitalScores?: DigitalScores;
   digitalAthleteName?: string;
+  eCutRule: ECutRule | undefined;
 }): Promise<Blob> {
   // 元の Canvas サイズに合わせてアスペクト比を保つ（非等倍ストレッチによる
   // ストローク位置ズレを防ぐ）。出力幅は 1200 px を基準にして、シートの
@@ -406,6 +411,7 @@ export async function exportCurrentSheetBlob(params: {
     digitalScores: params.digitalScores,
     digitalAthleteName: params.digitalAthleteName,
     renderScale: EXPORT_SCALE,
+    eCutRule: params.eCutRule,
   });
 
   // 等倍スケーリングで描画（アスペクト比保持）

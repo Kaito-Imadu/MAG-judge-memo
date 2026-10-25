@@ -12,6 +12,13 @@ export interface DigitalScores {
   finalManual?: number;          // 決定点の手動上書き（未指定なら自動計算）
 }
 
+// E決定のカスタム計算ルール（セッション単位）。未設定なら人数別の標準ルール。
+// 入力済み人数が high + low 以下のときはカットせず全員平均にする。
+export interface ECutRule {
+  high: number;                  // 最高点から除外する人数
+  low: number;                   // 最低点から除外する人数
+}
+
 // 審判モード
 export type JudgeMode = 'D_JUDGE' | 'E_JUDGE';
 

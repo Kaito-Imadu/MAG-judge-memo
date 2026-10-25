@@ -77,8 +77,10 @@ src/
 sessions: 'id, date, mode'
 // Session: { id, name, date, mode('trial'|'competition'|'individual'),
 //            judgeMode('D'|'E'|'D/E'), eJudgeCount(1..6), apparatus?, athletes[],
-//            teamScoring?: TeamScoring }  // v5: 大会モード団体スコア設定
+//            teamScoring?: TeamScoring,   // v5: 大会モード団体スコア設定
+//            eCutRule?: ECutRule }        // E決定のカスタムカット（非インデックス項目なのでスキーマ変更なし）
 // TeamScoring: { topN: number }            // 上位N合計 (1〜10)
+// ECutRule: { high: number, low: number }   // 最高/最低から除外する人数。未設定なら標準ルール
 
 memoRecords: 'id, sessionId, apparatus, [sessionId+apparatus], [sessionId+pageNumber]'
 // MemoRecord: {
@@ -132,8 +134,11 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - Dスコア = 難度値(DV) + 組み合わせ加点(CV) + エレメントグループ(EG)
 - Eスコア = 10.000 − 減点合計
 - E決定（`src/utils/scoreCalc.ts`）= E審判人数に応じた集計
-  - 1〜3人: 全員平均
-  - 4〜5人: 高低カット平均（最高1・最低1除外）
+  - 1〜3人: 全員平均（小数第2位）
+  - 4〜6人: 高低カット平均（最高1・最低1除外、小数第3位）
+  - 人数は「入力済みのE」の数で判定する
+  - セッションに `eCutRule` があれば上の人数別ルールの代わりに最高 high・最低 low を除外。入力済みが high+low 人以下の間は全員平均
+  - `eCutRule` はセッション作成時、またはトップの過去セッション一覧の `E計算` から変更（`ECutRuleEditor`）。個別モードは対象外
 - ND = 種目固有のニュートラルディダクション
 - 加点 = +0.1 のON/OFFトグル（あれば決定点に加算）
 

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { DigitalScores, Apparatus } from '../types';
+import type { DigitalScores, Apparatus, ECutRule } from '../types';
 import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import ScoreNumpad from './ScoreNumpad';
 import type { LiveRank } from '../hooks/useSessionScores';
@@ -7,6 +7,7 @@ import type { LiveRank } from '../hooks/useSessionScores';
 interface Props {
   value: DigitalScores;
   eJudgeCount: number;
+  eCutRule: ECutRule | undefined;
   apparatus?: Apparatus;
   // 同一セッション・同一種目での決定点の暫定順位。null なら表示しない
   rank?: LiveRank | null;
@@ -19,7 +20,7 @@ interface Editing { kind: CellKind; index?: number; }
 // 上段: E1..EN
 // 下段: D / E決定 / ND / 加点 / 決定点
 // セルタップ → ScoreNumpad ポップアップ。E決定/決定点は自動計算（手動上書き可）。
-export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onChange }: Props) {
+export default function ScoreInputBar({ value, eJudgeCount, eCutRule, apparatus, rank, onChange }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
 
   // あん馬は加点 +0.1 を扱わない
@@ -41,9 +42,9 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     bonus: bonusDisabled ? false : value.bonus,
   };
 
-  const eAuto = calcEFinal(eArr);
+  const eAuto = calcEFinal(eArr, eCutRule);
   const eFinalDisplay = typeof normalized.eFinalManual === 'number' ? normalized.eFinalManual : eAuto;
-  const finalAuto = calcFinal(normalized, apparatus);
+  const finalAuto = calcFinal(normalized, apparatus, eCutRule);
   const finalDisplay = finalAuto;
 
   const cellKey = (c: Editing) => `${c.kind}:${c.index ?? ''}`;

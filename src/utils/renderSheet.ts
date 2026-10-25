@@ -3,7 +3,7 @@
  * v4 でスコア行は HTML/React UI に移行したため、エクスポート時は
  * 共有画像に2段スコアバーとして焼き込む。
  */
-import type { Apparatus, DigitalScores } from '../types';
+import type { Apparatus, DigitalScores, ECutRule } from '../types';
 import type { StrokeData } from '../db/database';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
@@ -50,6 +50,7 @@ interface RenderOptions {
   digitalScores?: DigitalScores;
   digitalAthleteName?: string;
   renderScale?: number;
+  eCutRule: ECutRule | undefined;
 }
 
 interface ScoreCell {
@@ -109,9 +110,10 @@ function drawScoreFooter(
     apparatus: Apparatus;
     eJudgeCount: number;
     digitalScores?: DigitalScores;
+    eCutRule: ECutRule | undefined;
   },
 ): void {
-  const { w, scoreRowTop, apparatus, eJudgeCount, digitalScores } = opts;
+  const { w, scoreRowTop, apparatus, eJudgeCount, digitalScores, eCutRule } = opts;
   const eArr = (() => {
     const src = digitalScores?.e ?? [];
     const arr = src.slice(0, eJudgeCount);
@@ -119,8 +121,8 @@ function drawScoreFooter(
     return arr;
   })();
 
-  const eFinalVal = digitalScores ? getEFinal(digitalScores) : undefined;
-  const finalVal = digitalScores ? calcFinal(digitalScores, apparatus) : undefined;
+  const eFinalVal = digitalScores ? getEFinal(digitalScores, eCutRule) : undefined;
+  const finalVal = digitalScores ? calcFinal(digitalScores, apparatus, eCutRule) : undefined;
   const decimals = eFinalDecimals(eArr);
   const bonusEnabled = isBonusApplicable(apparatus);
 
@@ -192,7 +194,7 @@ function drawScoreFooter(
  * 返される Canvas は CSS ピクセルサイズ (w × (h + スコアバー高)) で描画済み。
  */
 export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
-  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName, renderScale = 1 } = opts;
+  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName, renderScale = 1, eCutRule } = opts;
   const outH = h + SHEET_SCORE_FOOTER_H;
   const canvas = document.createElement('canvas');
   canvas.width = Math.ceil(w * renderScale);
@@ -348,6 +350,7 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
     apparatus,
     eJudgeCount,
     digitalScores,
+    eCutRule,
   });
 
   return canvas;

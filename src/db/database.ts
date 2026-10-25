@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Apparatus, DigitalScores } from '../types';
+import type { Apparatus, DigitalScores, ECutRule } from '../types';
 
 export interface StrokePoint { x: number; y: number }
 export interface StrokeData { points: StrokePoint[]; color: string; width?: number }
@@ -19,6 +19,7 @@ export interface Session {
   apparatus?: Apparatus;
   athletes: string[];
   teamScoring?: TeamScoring;  // 大会モードのみ。未設定なら団体機能なし扱い
+  eCutRule?: ECutRule;        // E決定のカスタムカット。未設定なら人数別の標準ルール
 }
 
 // ローテーション（大会モードで一括追加された選手グループ）

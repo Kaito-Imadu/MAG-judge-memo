@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
-import type { Apparatus } from '../types';
+import type { Apparatus, ECutRule } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import RankingModal from '../components/RankingModal';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
@@ -19,6 +19,7 @@ function drawThumbnail(
   apparatus: Apparatus,
   athleteName: string,
   eJudgeCount: number,
+  eCutRule: ECutRule | undefined,
   vaultImg: HTMLImageElement | null,
 ) {
   const c = canvas.getContext('2d');
@@ -39,6 +40,7 @@ function drawThumbnail(
     h: srcH,
     apparatus,
     eJudgeCount,
+    eCutRule,
     mode: 'trial',
     athleteName,
     strokes: rec?.strokes ?? [],
@@ -56,11 +58,12 @@ function drawThumbnail(
   c.drawImage(sheet, dx, dy, drawW, drawH);
 }
 
-function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActive, onClick, rank }: {
+function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, eCutRule, vaultImg, isActive, onClick, rank }: {
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   athleteName: string;
   eJudgeCount: number;
+  eCutRule: ECutRule | undefined;
   vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
@@ -70,13 +73,13 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActiv
 
   useEffect(() => {
     if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, athleteName, eJudgeCount, vaultImg);
+      drawThumbnail(canvasRef.current, rec, apparatus, athleteName, eJudgeCount, eCutRule, vaultImg);
     }
-  }, [rec, apparatus, athleteName, eJudgeCount, vaultImg]);
+  }, [rec, apparatus, athleteName, eJudgeCount, eCutRule, vaultImg]);
 
   const ds = rec?.digitalScores;
-  const eFinalVal = ds ? getEFinal(ds) : undefined;
-  const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
+  const eFinalVal = ds ? getEFinal(ds, eCutRule) : undefined;
+  const finalVal = ds ? calcFinal(ds, apparatus, eCutRule) : undefined;
   const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
 
   return (
@@ -247,6 +250,7 @@ export default function TrialJudgePage() {
         apparatus={currentApparatus}
         judgeMode={session.judgeMode}
         eJudgeCount={session.eJudgeCount}
+        eCutRule={session.eCutRule}
         recordId={recordId}
         sessionId={sessionId}
         sessionName={session.name}
@@ -327,6 +331,7 @@ export default function TrialJudgePage() {
                         apparatus={listApparatus}
                         athleteName={r.item.name}
                         eJudgeCount={session.eJudgeCount}
+                        eCutRule={session.eCutRule}
                         vaultImg={vaultImg}
                         isActive={isActive}
                         rank={r.rank}

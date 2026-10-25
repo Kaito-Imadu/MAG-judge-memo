@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord, Rotation } from '../db/database';
-import type { Apparatus } from '../types';
+import type { Apparatus, ECutRule } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
 import RankingModal from '../components/RankingModal';
@@ -27,6 +27,7 @@ function drawThumbnail(
   rec: MemoRecord | undefined,
   apparatus: Apparatus,
   eJudgeCount: number,
+  eCutRule: ECutRule | undefined,
   vaultImg: HTMLImageElement | null,
 ) {
   const c = canvas.getContext('2d');
@@ -49,6 +50,7 @@ function drawThumbnail(
     h: srcH,
     apparatus,
     eJudgeCount,
+    eCutRule,
     mode: 'competition',
     athleteName: '',
     strokes: rec?.strokes ?? [],
@@ -84,10 +86,11 @@ function drawThumbnail(
 }
 
 // サムネイルカード
-function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete, rank }: {
+function ThumbCard({ rec, apparatus, eJudgeCount, eCutRule, vaultImg, isActive, onClick, onDelete, rank }: {
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
+  eCutRule: ECutRule | undefined;
   vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
@@ -98,13 +101,13 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
 
   useEffect(() => {
     if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
+      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, eCutRule, vaultImg);
     }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
+  }, [rec, apparatus, eJudgeCount, eCutRule, vaultImg]);
 
   const ds = rec?.digitalScores;
-  const eFinalVal = ds ? getEFinal(ds) : undefined;
-  const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
+  const eFinalVal = ds ? getEFinal(ds, eCutRule) : undefined;
+  const finalVal = ds ? calcFinal(ds, apparatus, eCutRule) : undefined;
   const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
   const labelStr = (rec?.digitalAthleteName || '').trim();
 
@@ -526,6 +529,7 @@ export default function CompetitionPage() {
         apparatus={session.apparatus}
         judgeMode={session.judgeMode}
         eJudgeCount={session.eJudgeCount}
+        eCutRule={session.eCutRule}
         recordId={recordId}
         sessionId={sessionId}
         sessionName={session.name}
@@ -677,9 +681,9 @@ export default function CompetitionPage() {
                   const rec = pageRecords.find(r => r.pageNumber === page);
                   const ds = rec?.digitalScores;
                   const d = ds?.d;
-                  const eFinal = ds ? getEFinal(ds) : undefined;
+                  const eFinal = ds ? getEFinal(ds, session.eCutRule) : undefined;
                   const nd = ds?.nd;
-                  const final = ds ? calcFinal(ds, session.apparatus!) : undefined;
+                  const final = ds ? calcFinal(ds, session.apparatus!, session.eCutRule) : undefined;
                   return { page, rec, d, eFinal, nd, final };
                 });
                 const getScore = (e: typeof entries[number]): number | undefined => {
@@ -704,6 +708,7 @@ export default function CompetitionPage() {
                         rec={r.item.rec}
                         apparatus={session.apparatus!}
                         eJudgeCount={session.eJudgeCount}
+                        eCutRule={session.eCutRule}
                         vaultImg={vaultImg}
                         isActive={r.item.page === currentPage}
                         rank={r.rank}
@@ -811,6 +816,7 @@ export default function CompetitionPage() {
                             rec={rec}
                             apparatus={session.apparatus!}
                             eJudgeCount={session.eJudgeCount}
+                            eCutRule={session.eCutRule}
                             vaultImg={vaultImg}
                             isActive={page === currentPage}
                             onClick={() => jumpToPage(page)}
