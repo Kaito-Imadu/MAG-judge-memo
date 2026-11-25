@@ -17,9 +17,10 @@ export default defineConfig({
       manifest: {
         name: 'MAG Judge Memo',
         short_name: 'MAG Memo',
+        lang: 'ja',
         description: '体操競技男子 審判採点メモアプリ',
-        theme_color: '#1B4F72',
-        background_color: '#F8F9FA',
+        theme_color: '#ffffff',
+        background_color: '#ffffff',
         display: 'standalone',
         orientation: 'landscape',
         start_url: '/MAG-judge-memo/',

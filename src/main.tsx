@@ -4,9 +4,11 @@ import { registerSW } from 'virtual:pwa-register'
 import './index.css'
 import App from './App.tsx'
 import { applyTopInsetExtra, loadJudgeSettings } from './utils/settings'
+import { initializeAppearance } from './utils/appearance'
 
-// 上端余白（iOS のぼかし帯よけ）を描画前に反映
 applyTopInsetExtra(loadJudgeSettings().topInsetExtra)
+const disposeAppearance = initializeAppearance()
+if (import.meta.hot) import.meta.hot.dispose(disposeAppearance)
 
 // Service Worker 登録（自動更新）
 // iOS PWAはSW更新チェックが不安定なため、60秒ごとに手動チェック

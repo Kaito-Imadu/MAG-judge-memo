@@ -60,7 +60,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     if (c.kind === 'nd') return normalized.nd;
     if (c.kind === 'eFinal') return normalized.eFinalManual;
     if (c.kind === 'final') return normalized.finalManual;
-    if (c.kind === 'bonus') return normalized.bonus ? (normalized.bonusValue ?? 0.1) : (normalized.bonusValue ?? 0.1);
+    if (c.kind === 'bonus') return normalized.bonusValue ?? 0.1;
     return undefined;
   };
 
@@ -104,8 +104,8 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     onChange({ ...normalized, bonus: !normalized.bonus });
   };
 
-  const cellBase = 'flex flex-col items-center justify-center border-r border-gray-300 dark:border-gray-700 last:border-r-0 px-1 select-none';
-  const labelClass = 'text-[10px] text-gray-500 dark:text-gray-400 leading-none mb-0.5';
+  const cellBase = 'score-cell flex flex-col items-center justify-center border-r border-gray-300 dark:border-gray-700 last:border-r-0 px-1 select-none';
+  const labelClass = 'text-xs font-semibold text-slate-600 dark:text-slate-300 leading-none mb-1';
   const valueClass = 'text-base font-mono font-semibold text-gray-900 dark:text-gray-100 leading-tight';
   const placeholderClass = 'text-base font-mono text-gray-300 dark:text-gray-600 leading-tight';
 
@@ -116,7 +116,12 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
       className={`${cellBase} ${extra} h-full hover:bg-accent/5 active:bg-accent/10 transition-colors`}
       style={{ touchAction: 'manipulation' }}
     >
-      <span className={labelClass}>{cellLabel(c).split('（')[0]}</span>
+      <span className={labelClass}>
+        {cellLabel(c).split('（')[0]}
+        {((c.kind === 'final' && normalized.finalManual !== undefined) ||
+          (c.kind === 'eFinal' && showEJudges && normalized.eFinalManual !== undefined)) &&
+          <small className="ml-1 rounded border border-current px-1">手動</small>}
+      </span>
       {content}
     </button>
   );
@@ -126,7 +131,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
   return (
     <>
-      <div className="border-t border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0">
+      <div className="score-strip border-t border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0">
         {/* 上段: E1..EN（少し厚め） — eJudgeCount=0 のときは非表示 */}
         {showEJudges && (
           <div className="flex h-12" style={{ borderBottom: '1px solid var(--tw-color-gray-300, #d1d5db)' }}>
@@ -171,6 +176,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
             }`}>
               <button
                 onClick={toggleBonus}
+                aria-pressed={normalized.bonus}
                 className="absolute inset-0 hover:bg-accent/5 active:bg-accent/10 transition-colors"
                 style={{ touchAction: 'manipulation' }}
                 aria-label={normalized.bonus ? '加点をOFFにする' : '加点をONにする'}
@@ -203,11 +209,11 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
                 // ラップ用の span を決定点と同じ高さにして、その bottom-0 を基準にすることで
                 // 順位の下端を決定点の実際の下端（セル全体基準ではない）に正確に揃える。
                 <span className="relative w-full flex justify-center">
-                  <span className={`text-lg font-mono font-bold leading-tight ${typeof normalized.finalManual === 'number' ? 'text-accent' : 'text-primary dark:text-accent'}`}>{formatScore(finalDisplay, FINAL_SCORE_DECIMALS)}</span>
+                  <span className="text-lg font-mono font-bold leading-tight">{formatScore(finalDisplay, FINAL_SCORE_DECIMALS)}</span>
                   {rank && (
                     <span className={`absolute bottom-0 right-1.5 text-[13px] font-bold leading-none tabular-nums whitespace-nowrap pointer-events-none ${
                       rank.tied > 0
-                        ? 'text-amber-600 dark:text-amber-400'
+                        ? 'text-amber-800 dark:text-amber-300'
                         : 'text-gray-600 dark:text-gray-300'
                     }`}>
                       {`（${rank.rank}位${rank.tied > 0 ? `タイ${rank.tied + 1}人` : ''}`}
@@ -218,7 +224,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
                 </span>
               )
               : <span className={placeholderClass}>―</span>,
-            'flex-1',
+            'score-total flex-1',
           )}
         </div>
       </div>
@@ -226,6 +232,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
       {editing && (
         <ScoreNumpad
           initial={cellValue(editing)}
+          defaultIntegerDigits={editing.kind === 'final' ? 2 : 1}
           label={cellLabel(editing)}
           min={cellRange(editing).min}
           max={cellRange(editing).max}

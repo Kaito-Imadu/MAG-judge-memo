@@ -1,334 +1,284 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session } from '../db/database';
 import type { Apparatus } from '../types';
-import { APPARATUS_LIST } from '../constants/apparatus';
+import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
+import './EntryPage.css';
+
+type Mode = Session['mode'];
+
+const MODES: { mode: Mode; label: string; description: string }[] = [
+  { mode: 'trial', label: '試技会', description: '選手ごとに6種目を記録' },
+  { mode: 'competition', label: '大会', description: '1種目で選手を連続採点' },
+  { mode: 'individual', label: '個別', description: '種目を切り替えて自由に記録' },
+];
+
+const MODE_NAMES = { trial: '試技会', competition: '大会', individual: '個別' };
+const LAST_SESSION_KEY = 'mag.last-opened-session';
+
+function sessionDetails(session: Session) {
+  const apparatus = session.apparatus ? APPARATUS_MAP[session.apparatus] : undefined;
+  const panel = session.judgeMode === 'D' ? 'D審判' : `${session.judgeMode}審判（E${session.eJudgeCount}人）`;
+  return [MODE_NAMES[session.mode], apparatus?.name, panel, new Date(session.date).toLocaleDateString('ja-JP')]
+    .filter(Boolean).join(' / ');
+}
+
+function rememberSession(id: string) {
+  try {
+    localStorage.setItem(LAST_SESSION_KEY, id);
+  } catch { /* Storage may be unavailable in private browsing. */ }
+}
 
 export default function EntryPage() {
   const navigate = useNavigate();
-  useThemeColor('brand');
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [showModal, setShowModal] = useState<'trial' | 'competition' | 'individual' | null>(null);
+  useThemeColor('home');
+  const sessions = useLiveQuery(() => db.sessions.orderBy('date').reverse().toArray(), []);
+  const [lastSessionId] = useState(() => {
+    try { return localStorage.getItem(LAST_SESSION_KEY); } catch { return null; }
+  });
+  const [showModal, setShowModal] = useState<Mode | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [sessionName, setSessionName] = useState('');
-  const [judgeMode, setJudgeMode] = useState<'D' | 'E' | 'D/E'>('E');
+  const [judgeMode, setJudgeMode] = useState<Session['judgeMode']>('E');
   const [eJudgeCount, setEJudgeCount] = useState(4);
   const [selectedApparatus, setSelectedApparatus] = useState<Apparatus>('FX');
-  const [teamTopN, setTeamTopN] = useState(3); // 大会モード: 団体スコア用 採用人数N
-  // セッション名インライン編集
+  const [teamTopN, setTeamTopN] = useState(3);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
-  // 過去セッション一覧のモード別タブ
-  const [activeTab, setActiveTab] = useState<'trial' | 'competition' | 'individual'>('trial');
+  const [filter, setFilter] = useState<Mode | 'all'>('all');
+  const [search, setSearch] = useState('');
+  const [creating, setCreating] = useState(false);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    db.sessions.orderBy('date').reverse().toArray().then(setSessions);
-  }, []);
+    if (!showModal) return;
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, [showModal]);
 
   const createSession = async () => {
-    const session: Session = {
-      id: crypto.randomUUID(),
-      name: sessionName.trim() || (showModal === 'trial' ? '試技会' : showModal === 'competition' ? '大会' : '個別採点'),
-      date: new Date(),
-      mode: showModal!,
-      judgeMode: showModal === 'individual' ? 'D/E' : judgeMode,
-      eJudgeCount: eJudgeCount,
-      apparatus: showModal === 'competition' ? selectedApparatus : undefined,
-      athletes: [],
-      teamScoring: showModal === 'competition' ? { topN: teamTopN } : undefined,
-    };
-    await db.sessions.add(session);
-    setShowModal(null);
-    setSessionName('');
-    if (session.mode === 'trial') {
-      navigate(`/trial/${session.id}`);
-    } else if (session.mode === 'individual') {
-      navigate(`/individual/${session.id}`);
-    } else {
-      // 大会モード: 作成直後に自動でローテ追加モーダルを開くフラグ
-      navigate(`/competition/${session.id}?new=1`);
+    if (!showModal || creating) return;
+    setCreating(true);
+    try {
+      const session: Session = {
+        id: crypto.randomUUID(),
+        name: sessionName.trim() || (showModal === 'individual' ? '個別採点' : MODE_NAMES[showModal]),
+        date: new Date(),
+        mode: showModal,
+        judgeMode: showModal === 'individual' ? 'D/E' : judgeMode,
+        eJudgeCount,
+        apparatus: showModal === 'competition' ? selectedApparatus : undefined,
+        athletes: [],
+        teamScoring: showModal === 'competition' ? { topN: teamTopN } : undefined,
+      };
+      await db.sessions.add(session);
+      rememberSession(session.id);
+      navigate(`/${session.mode}/${session.id}${session.mode === 'competition' ? '?new=1' : ''}`);
+    } catch {
+      window.alert('セッションを作成できませんでした。空き容量を確認して、もう一度お試しください。');
+    } finally {
+      setCreating(false);
     }
   };
 
-  const resumeSession = (s: Session) => {
-    if (s.mode === 'trial') navigate(`/trial/${s.id}`);
-    else if (s.mode === 'individual') navigate(`/individual/${s.id}`);
-    else navigate(`/competition/${s.id}`);
+  const resumeSession = (session: Session) => {
+    rememberSession(session.id);
+    navigate(`/${session.mode}/${session.id}`);
   };
 
-  const deleteSession = async (id: string) => {
-    await db.sessions.delete(id);
-    await db.memoRecords.where('sessionId').equals(id).delete();
-    setSessions(prev => prev.filter(s => s.id !== id));
-  };
-
-  const startEdit = (s: Session) => {
-    setEditingId(s.id);
-    setEditingName(s.name);
-  };
-
-  const cancelEdit = () => {
-    setEditingId(null);
-    setEditingName('');
+  const deleteSession = async (session: Session) => {
+    if (!window.confirm(`「${session.name}」と、このセッションの採点メモをすべて削除しますか？`)) return;
+    try {
+      await db.transaction('rw', db.sessions, db.memoRecords, db.rotations, async () => {
+        await db.memoRecords.where('sessionId').equals(session.id).delete();
+        await db.rotations.where('sessionId').equals(session.id).delete();
+        await db.sessions.delete(session.id);
+      });
+    } catch {
+      window.alert('削除できませんでした。もう一度お試しください。');
+    }
   };
 
   const commitEdit = async () => {
-    if (!editingId) return;
-    const trimmed = editingName.trim();
-    const current = sessions.find(s => s.id === editingId);
-    if (!current || !trimmed || trimmed === current.name) {
-      cancelEdit();
-      return;
+    const name = editingName.trim();
+    if (editingId && name) {
+      try {
+        await db.sessions.update(editingId, { name });
+      } catch {
+        window.alert('名前を保存できませんでした。もう一度お試しください。');
+        return;
+      }
     }
-    const updated = { ...current, name: trimmed };
-    await db.sessions.put(updated);
-    setSessions(prev => prev.map(s => (s.id === editingId ? updated : s)));
-    cancelEdit();
+    setEditingId(current => current === editingId ? null : current);
   };
 
+  const latest = sessions?.find(session => session.id === lastSessionId) ?? sessions?.[0];
+  const query = search.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
+  const filtered = (sessions ?? []).filter(session =>
+    (filter === 'all' || session.mode === filter) &&
+    `${session.name} ${sessionDetails(session)} ${session.apparatus ?? ''}`.normalize('NFKC').toLocaleLowerCase('ja-JP').includes(query)
+  );
+
   return (
-    <div className="h-full bg-bg-light dark:bg-bg-dark flex flex-col overflow-y-auto">
-      <header className="bg-primary text-white px-6 py-4 flex items-baseline justify-between"
-        style={{ paddingTop: 'max(var(--app-top-inset), 1rem)' }}>
-        <h1 className="text-xl font-bold tracking-tight">MAG Judge Memo</h1>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setShowSettings(true)}
-            className="px-3 py-2 rounded-lg text-sm font-bold bg-white/10 hover:bg-white/20 min-h-[40px]"
-          >
-            設定
+    <div className="memo-home">
+      <header className="memo-mast">
+        <div className="memo-mast-inner">
+          <div aria-hidden="true" className="memo-rings"><i /><i /></div>
+          <div className="memo-brand">
+            <p>男子体操の採点メモ</p>
+            <h1>MAG <span>Judge Memo</span></h1>
+          </div>
+          <button className="memo-settings" onClick={() => setShowSettings(true)}>
+            <span aria-hidden="true">⚙</span> 設定
           </button>
-          <span className="text-xs text-white/50 text-right leading-tight">v{version}<br />{__BUILD_DATE__}</span>
         </div>
       </header>
 
-      <main className="flex-1 p-6 max-w-3xl mx-auto w-full">
-        <div className="grid grid-cols-3 gap-4 mb-8">
-          <button onClick={() => setShowModal('trial')}
-            className="bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-lg
-                       border-2 border-transparent hover:border-accent transition-all
-                       p-6 text-center active:scale-95">
-            <div className="text-lg font-bold text-primary dark:text-accent">試技会モード</div>
-            <div className="text-sm text-gray-500 mt-1">選手ごとに6種目を記録</div>
-          </button>
-          <button onClick={() => setShowModal('competition')}
-            className="bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-lg
-                       border-2 border-transparent hover:border-accent transition-all
-                       p-6 text-center active:scale-95">
-            <div className="text-lg font-bold text-primary dark:text-accent">大会モード</div>
-            <div className="text-sm text-gray-500 mt-1">1種目で選手を連続採点</div>
-          </button>
-          <button onClick={() => setShowModal('individual')}
-            className="bg-white dark:bg-gray-800 rounded-xl shadow-md hover:shadow-lg
-                       border-2 border-transparent hover:border-accent transition-all
-                       p-6 text-center active:scale-95">
-            <div className="text-lg font-bold text-primary dark:text-accent">個別モード</div>
-            <div className="text-sm text-gray-500 mt-1">選手×種目を個別に採点</div>
-          </button>
-        </div>
+      <main className="memo-main">
+        {latest && (
+          <section className="memo-resume" aria-label="最近のセッション">
+            <div>
+              <p>最近のセッション</p>
+              <h2>{latest.name}</h2>
+              <span>{sessionDetails(latest)}</span>
+            </div>
+            <button onClick={() => resumeSession(latest)}>採点を再開 <span aria-hidden="true">→</span></button>
+          </section>
+        )}
 
-        {sessions.length > 0 && (() => {
-          const filtered = sessions.filter(s => s.mode === activeTab);
-          const counts = {
-            trial: sessions.filter(s => s.mode === 'trial').length,
-            competition: sessions.filter(s => s.mode === 'competition').length,
-            individual: sessions.filter(s => s.mode === 'individual').length,
-          };
-          const tabs: Array<{ key: 'trial' | 'competition' | 'individual'; label: string }> = [
-            { key: 'trial', label: '試技会' },
-            { key: 'competition', label: '大会' },
-            { key: 'individual', label: '個別' },
-          ];
-          return (
-          <div>
-            <h2 className="text-lg font-bold text-gray-700 dark:text-gray-300 mb-3">過去のセッション</h2>
-            <div className="flex gap-1 mb-3 border-b border-gray-200 dark:border-gray-700">
-              {tabs.map(t => (
-                <button
-                  key={t.key}
-                  onClick={() => setActiveTab(t.key)}
-                  className={`px-4 py-2 text-sm font-bold border-b-2 transition-colors min-h-[40px] ${
-                    activeTab === t.key
-                      ? 'border-accent text-accent'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
-                  }`}
-                >
-                  {t.label}
-                  <span className="ml-1.5 text-xs text-gray-400">({counts[t.key]})</span>
+        <section className="memo-section" aria-labelledby="mode-title">
+          <h2 id="mode-title">新しいセッション</h2>
+          <div className="memo-modes">
+            {MODES.map(({ mode, label, description }) => (
+              <button key={mode} className={`memo-mode memo-mode-${mode}`} onClick={() => setShowModal(mode)}>
+                <span aria-hidden="true" className="memo-symbol"><i /><i /><i /></span>
+                <span className="memo-mode-copy"><strong>{label}モード</strong><small>{description}</small></span>
+                <span aria-hidden="true" className="memo-arrow">↗</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="memo-section memo-history" aria-labelledby="history-title">
+          <header>
+            <h2 id="history-title">過去のセッション</h2>
+            {sessions && sessions.length > 0 && (
+              <label className="memo-search">
+                <span className="memo-lens" aria-hidden="true" />
+                <input type="search" aria-label="セッションを検索" placeholder="名前・種目で検索"
+                  value={search} onChange={event => setSearch(event.target.value)} />
+              </label>
+            )}
+          </header>
+          {sessions && sessions.length > 0 && (
+            <div className="memo-filters" role="group" aria-label="モードで絞り込み">
+              <button aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>すべて <small>{sessions.length}</small></button>
+              {MODES.map(({ mode, label }) => (
+                <button key={mode} aria-pressed={filter === mode} onClick={() => setFilter(mode)}>
+                  {label} <small>{sessions.filter(session => session.mode === mode).length}</small>
                 </button>
               ))}
             </div>
-            {filtered.length === 0 ? (
-              <div className="text-sm text-gray-400 py-6 text-center">
-                このモードのセッションはまだありません
-              </div>
-            ) : (
-            <div className="space-y-2">
-              {filtered.map(s => (
-                <div key={s.id} className="flex items-center bg-white dark:bg-gray-800 rounded-lg shadow px-4 py-3">
-                  {editingId === s.id ? (
-                    <div className="flex-1 flex items-center gap-2 min-h-[44px]">
-                      <input
-                        autoFocus
-                        value={editingName}
-                        onChange={e => setEditingName(e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') commitEdit();
-                          else if (e.key === 'Escape') cancelEdit();
-                        }}
-                        onBlur={commitEdit}
-                        className="flex-1 px-2 py-1.5 text-sm font-semibold rounded border border-accent
-                                   bg-white dark:bg-gray-700 dark:text-gray-100 min-h-[36px]"
-                      />
-                      <button onMouseDown={e => e.preventDefault()} onClick={commitEdit}
-                        className="px-3 py-1 rounded bg-accent text-white text-xs font-bold min-h-[36px]">
-                        保存
-                      </button>
-                      <button onMouseDown={e => e.preventDefault()} onClick={cancelEdit}
-                        className="px-2 py-1 rounded text-xs text-gray-500 min-h-[36px]">
-                        取消
-                      </button>
-                    </div>
+          )}
+          {filtered.length > 0 ? (
+            <ul className="memo-records">
+              {filtered.map(session => (
+                <li key={session.id}>
+                  {editingId === session.id ? (
+                    <form className="memo-edit" onSubmit={event => { event.preventDefault(); void commitEdit(); }}
+                      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) void commitEdit(); }}>
+                      <input aria-label="新しいセッション名" autoFocus value={editingName}
+                        onChange={event => setEditingName(event.target.value)}
+                        onKeyDown={event => {
+                          if (event.key === 'Escape' && !event.nativeEvent.isComposing) setEditingId(null);
+                        }} />
+                      <button type="submit" onMouseDown={event => event.preventDefault()}>保存</button>
+                      <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => setEditingId(null)}>取消</button>
+                    </form>
                   ) : (
                     <>
-                      <button onClick={() => resumeSession(s)} className="flex-1 text-left min-h-[44px]">
-                        <div className="font-semibold text-gray-800 dark:text-gray-100">{s.name}</div>
-                        <div className="text-xs text-gray-500">
-                          {s.mode === 'trial' ? '試技会' : s.mode === 'individual' ? '個別' : '大会'}
-                          {s.apparatus ? ` / ${s.apparatus}` : ''}
-                          {' / '}{s.judgeMode === 'D/E' ? 'D/E' : `${s.judgeMode}審判`}
-                          {(s.judgeMode === 'E' || s.judgeMode === 'D/E') ? ` (E${s.eJudgeCount}人)` : ''}
-                          {' / '}{new Date(s.date).toLocaleDateString('ja-JP')}
-                        </div>
+                      <button className="memo-record-link" onClick={() => resumeSession(session)}>
+                        <strong>{session.name}</strong><small>{sessionDetails(session)}</small>
                       </button>
-                      <button onClick={() => startEdit(s)}
-                        className="text-gray-400 hover:text-accent text-sm px-3 min-h-[44px]" title="名前を変更">
-                        名前変更
-                      </button>
-                      <button onClick={() => deleteSession(s.id)}
-                        className="text-gray-400 hover:text-danger text-sm px-3 min-h-[44px]">削除</button>
+                      <button className="memo-row-action" aria-label={`${session.name}の名前を変更`}
+                        onClick={() => { setEditingId(session.id); setEditingName(session.name); }}>名前変更</button>
+                      <button className="memo-row-action memo-delete" aria-label={`${session.name}を削除`}
+                        onClick={() => void deleteSession(session)}>削除</button>
                     </>
                   )}
-                </div>
+                </li>
               ))}
+            </ul>
+          ) : (
+            <div className="memo-empty" role="status">
+              <span className="memo-empty-sheet" aria-hidden="true" />
+              <p>{!sessions ? '読み込み中…' : sessions.length === 0 ? '保存したセッションがここに表示されます' : '条件に合うセッションがありません'}</p>
+              {sessions && sessions.length > 0 && (
+                <button onClick={() => { setSearch(''); setFilter('all'); }}>絞り込みを解除</button>
+              )}
             </div>
-            )}
-          </div>
-          );
-        })()}
+          )}
+        </section>
+        <footer className="memo-version">v{version} <span>／</span> {__BUILD_DATE__}</footer>
       </main>
 
       {showModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
-             onClick={() => setShowModal(null)}>
-          <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-xl min-w-[360px]"
-               onClick={e => e.stopPropagation()}>
-            <h2 className="text-lg font-bold text-gray-800 dark:text-gray-100 mb-4">
-              {showModal === 'trial' ? '試技会セッション作成' : showModal === 'competition' ? '大会セッション作成' : '個別セッション作成'}
-            </h2>
-
-            <input value={sessionName} onChange={e => setSessionName(e.target.value)}
-              placeholder="セッション名（任意）"
-              className="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600
-                         dark:bg-gray-700 dark:text-gray-100 mb-4" />
-
+        <dialog className="memo-dialog" ref={dialogRef} aria-labelledby="create-title"
+          onCancel={event => { event.preventDefault(); if (!creating) setShowModal(null); }}
+          onClick={event => { if (event.target === event.currentTarget && !creating) setShowModal(null); }}>
+          <div className="memo-dialog-body">
+            <h2 id="create-title">{MODE_NAMES[showModal]}セッション作成</h2>
+            <label className="memo-field">セッション名 <small>任意</small>
+              <input value={sessionName} onChange={event => setSessionName(event.target.value)} />
+            </label>
             {showModal !== 'individual' && (
               <>
-                <div className="flex items-center gap-2 mb-4">
-                  <span className="text-sm text-gray-600 dark:text-gray-300">審判:</span>
-                  <button onClick={() => setJudgeMode('D')}
-                    className={`px-4 py-1.5 rounded-l-lg text-sm font-semibold border ${
-                      judgeMode === 'D' ? 'bg-primary text-white border-primary' : 'text-gray-500 border-gray-300'
-                    }`}>D審判</button>
-                  <button onClick={() => setJudgeMode('E')}
-                    className={`px-4 py-1.5 text-sm font-semibold border border-l-0 ${
-                      judgeMode === 'E' ? 'bg-primary text-white border-primary' : 'text-gray-500 border-gray-300'
-                    }`}>E審判</button>
-                  <button onClick={() => setJudgeMode('D/E')}
-                    className={`px-4 py-1.5 rounded-r-lg text-sm font-semibold border border-l-0 ${
-                      judgeMode === 'D/E' ? 'bg-primary text-white border-primary' : 'text-gray-500 border-gray-300'
-                    }`}>D/E</button>
-                </div>
-
-                <div className="flex items-center gap-2 mb-4">
-                  <span className="text-sm text-gray-600 dark:text-gray-300">E審判人数:</span>
-                  {[1, 2, 3, 4, 5, 6].map(n => (
-                    <button key={n} onClick={() => setEJudgeCount(n)}
-                      className={`w-9 h-9 rounded-lg text-sm font-bold ${
-                        eJudgeCount === n ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                      }`}>{n}</button>
+                <fieldset><legend>審判</legend><div className="memo-options">
+                  {(['D', 'E', 'D/E'] as const).map(mode => (
+                    <button key={mode} aria-pressed={judgeMode === mode} onClick={() => setJudgeMode(mode)}>
+                      {mode === 'D/E' ? mode : `${mode}審判`}
+                    </button>
                   ))}
-                  {judgeMode === 'D' && (
-                    <span className="text-xs text-gray-400 ml-1">（決定点の桁数や集計に使用）</span>
-                  )}
-                </div>
+                </div></fieldset>
+                <fieldset><legend>E審判人数</legend><div className="memo-options memo-six">
+                  {[1, 2, 3, 4, 5, 6].map(n => (
+                    <button key={n} aria-label={`${n}人`} aria-pressed={eJudgeCount === n} onClick={() => setEJudgeCount(n)}>{n}</button>
+                  ))}
+                </div></fieldset>
               </>
             )}
-
             {showModal === 'competition' && (
               <>
-                <div className="mb-4">
-                  <span className="text-sm text-gray-600 dark:text-gray-300 block mb-2">種目:</span>
-                  <div className="grid grid-cols-3 gap-2">
-                    {APPARATUS_LIST.map(a => (
-                      <button key={a.code} onClick={() => setSelectedApparatus(a.code)}
-                        className={`px-3 py-2 rounded-lg text-sm font-bold ${
-                          selectedApparatus === a.code
-                            ? 'bg-primary text-white'
-                            : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                        }`}>
-                        {a.code} {a.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="mb-4 p-3 rounded-lg border border-accent/30 bg-accent/5">
-                  <div className="text-sm font-bold text-primary dark:text-accent mb-1">団体スコア設定</div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400 mb-2 leading-relaxed">
-                    団体ランキング = 各団体の<u>上位N人の決定点合計</u>。<br />
-                    試合中に「団体として登録」したローテのみが対象。
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm text-gray-600 dark:text-gray-300">採用人数 N:</span>
-                    <select
-                      value={teamTopN}
-                      onChange={e => setTeamTopN(parseInt(e.target.value, 10))}
-                      className="px-3 py-2 min-h-[40px] rounded-lg border border-gray-300 dark:border-gray-600
-                                 bg-white dark:bg-gray-700 dark:text-gray-100 text-sm font-bold text-center
-                                 focus:outline-none focus:border-accent"
-                    >
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => (
-                        <option key={n} value={n}>{n} 人</option>
-                      ))}
+                <fieldset><legend>種目</legend><div className="memo-options">
+                  {APPARATUS_LIST.map(apparatus => (
+                    <button key={apparatus.code} aria-pressed={selectedApparatus === apparatus.code}
+                      onClick={() => setSelectedApparatus(apparatus.code)}>{apparatus.code} {apparatus.name}</button>
+                  ))}
+                </div></fieldset>
+                <div className="memo-team-settings">
+                  <label>団体スコアの採用人数
+                    <select value={teamTopN} onChange={event => setTeamTopN(Number(event.target.value))}>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>{n}人</option>)}
                     </select>
-                  </div>
+                  </label>
+                  <p>団体登録した選手の上位{teamTopN}人の決定点を合計します。</p>
                 </div>
-
-                <div className="mb-4 p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
-                  <div className="text-xs text-blue-900 dark:text-blue-200 leading-relaxed">
-                    💡 選手の登録は<b>セッション開始後</b>に「+ ローテ追加」で行います。<br />
-                    作成すると自動でローテ追加モーダルが開きます。
-                  </div>
-                </div>
+                <p className="memo-dialog-hint">作成後の「ローテ追加」で選手を登録できます。</p>
               </>
             )}
-
-            <div className="flex gap-3 mt-4">
-              <button onClick={() => setShowModal(null)}
-                className="flex-1 py-2 min-h-[44px] rounded-lg border border-gray-300 dark:border-gray-600
-                           text-gray-600 dark:text-gray-300 font-medium">キャンセル</button>
-              <button onClick={createSession}
-                className="flex-1 py-2 min-h-[44px] rounded-lg bg-primary text-white font-bold">作成</button>
+            <div className="memo-dialog-actions">
+              <button disabled={creating} onClick={() => setShowModal(null)}>キャンセル</button>
+              <button className="memo-primary" disabled={creating} onClick={() => void createSession()}>{creating ? '作成中…' : '作成'}</button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
-
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
     </div>
   );

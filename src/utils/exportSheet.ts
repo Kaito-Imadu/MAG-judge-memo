@@ -2,6 +2,7 @@ import { db } from '../db/database';
 import type { MemoRecord, StrokeData } from '../db/database';
 import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_MAP } from '../constants/apparatus';
+import { hasMemoContent } from './memoContent';
 import { renderSheetCanvas, loadVaultImage, SHEET_SCORE_FOOTER_H } from './renderSheet';
 
 // ---------- 6種目シート用定数 ----------
@@ -50,10 +51,7 @@ function getCanvasSize(record: MemoRecord | undefined): { w: number; h: number }
 
 // 採点済み種目コードを抽出（APPARATUS_ORDER の順序を保持）
 function getScoredApparatus(records: Map<Apparatus, MemoRecord>): Apparatus[] {
-  return APPARATUS_ORDER.filter(a => {
-    const rec = records.get(a);
-    return rec && rec.strokes.length > 0;
-  });
+  return APPARATUS_ORDER.filter(a => hasMemoContent(records.get(a)));
 }
 
 // ヘッダー内の採点種目バッジを描画

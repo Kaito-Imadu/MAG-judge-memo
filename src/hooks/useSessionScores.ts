@@ -80,6 +80,36 @@ function getMetricValue(e: ScoredEntry | undefined, m: TeamMetric): number | und
   return undefined;
 }
 
+// rotationId のある採点記録は、そのローテに必ず一度だけ割り当てる。
+function matchRoster(rotation: Rotation, scored: ScoredEntry[], byPage: Map<number, ScoredEntry>) {
+  const tagged = scored.filter(entry => entry.record.rotationId === rotation.id)
+    .sort((a, b) => a.record.pageNumber - b.record.pageNumber);
+  if (tagged.length === rotation.athletes.length) return tagged;
+
+  // 旧版で途中のページだけ消えている可能性がある。名前の一致した枠を先に確保する。
+  const remaining = new Set(tagged);
+  const slots = rotation.athletes.map(name => {
+    const entry = tagged.find(e => remaining.has(e) && e.record.digitalAthleteName?.trim() === name.trim());
+    if (entry) remaining.delete(entry);
+    return entry;
+  });
+
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i]) continue;
+    const entry = byPage.get(rotation.startPage + i);
+    if (!entry) continue;
+    const savedName = entry.record.digitalAthleteName?.trim();
+    // 未所属のページは登録名と照合する。旧形式でタグも記名も無い場合は登録枠を使う。
+    const matchesLegacySlot = !entry.record.rotationId &&
+      (savedName === rotation.athletes[i].trim() || (tagged.length === 0 && !savedName));
+    if (remaining.delete(entry) || matchesLegacySlot) slots[i] = entry;
+  }
+
+  // 改名とページ移動が重なっていても、所属が確定している記録は集計に含める。
+  const unmatched = remaining.values();
+  return slots.map(entry => entry ?? unmatched.next().value);
+}
+
 // 団体ランキング集計
 //   metric: 何を集計するか（決定点 / D / E決定 / 平均）
 //   topN: 採用人数
@@ -99,28 +129,17 @@ export function computeTeamScores(
     else groups.set(key, [rot]);
   }
 
+  const byPage = new Map(data.scored.map(entry => [entry.record.pageNumber, entry]));
   const result: TeamScored[] = [];
   for (const [teamName, rots] of groups) {
     // 登録順に並べてメンバーを連結
     rots.sort((a, b) => a.order - b.order);
     const members: TeamScored['members'] = [];
     for (const rot of rots) {
+      const entries = matchRoster(rot, data.scored, byPage);
       rot.athletes.forEach((name, idx) => {
-        // 第一候補: rotationId が一致しているレコード
-        let entry = data.scored.find(s =>
-          s.record.rotationId === rot.id &&
-          (s.record.digitalAthleteName ?? '').trim() === name,
-        );
-        // フォールバック: rotationId が無いが startPage 範囲内のレコード（救済）
-        if (!entry) {
-          const expectedPage = rot.startPage + idx;
-          entry = data.scored.find(s =>
-            !s.record.rotationId &&
-            s.record.pageNumber === expectedPage,
-          );
-        }
-        const metricValue = getMetricValue(entry, metric);
-        members.push({ name, entry, metricValue });
+        const entry = entries[idx];
+        members.push({ name: entry?.record.digitalAthleteName?.trim() || name, entry, metricValue: getMetricValue(entry, metric) });
       });
     }
     // 値を持つ人だけソートして上位 topN を採用

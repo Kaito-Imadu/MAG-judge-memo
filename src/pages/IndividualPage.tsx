@@ -1,11 +1,13 @@
 import { useState, useEffect, useRef } from 'react';
-import { flushSync } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
+import { hasMemoContent } from '../utils/memoContent';
+import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { useSheetPageAction } from '../hooks/useSheetPageAction';
 
 // サムネイル描画用定数
 const THUMB_W = 240;
@@ -13,14 +15,6 @@ const THUMB_H = 135;
 
 interface AppPageState {
   currentPage: number;
-  totalPages: number;
-}
-
-interface DeletedPageSnapshot {
-  apparatus: Apparatus;
-  page: number;
-  records: MemoRecord[];          // 削除した記録（現在の種目のみ）
-  shiftedRecords: MemoRecord[];   // シフトした記録（現在の種目のみ）
   totalPages: number;
 }
 
@@ -70,7 +64,7 @@ function drawThumbnail(
   c.lineWidth = 1;
   c.strokeRect(0, 0, THUMB_W, THUMB_H);
 
-  if (!rec || rec.strokes.length === 0) {
+  if (!hasMemoContent(rec)) {
     c.fillStyle = '#ffffffcc';
     c.fillRect(0, 0, THUMB_W, THUMB_H);
     c.fillStyle = '#999';
@@ -115,7 +109,7 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onCl
         <button onClick={onClick} className={`text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
           #{page}
         </button>
-        {rec && rec.strokes.length > 0 ? (
+        {hasMemoContent(rec) ? (
           <span className="text-success text-[10px] font-bold ml-auto">済</span>
         ) : (
           <span className="text-gray-400 text-[10px] ml-auto">未記入</span>
@@ -149,8 +143,9 @@ export default function IndividualPage() {
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
-  const [deletedPage, setDeletedPage] = useState<DeletedPageSnapshot | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [deletedPage, setDeletedPage] = useState<(PageRemoval & { apparatus: Apparatus }) | null>(null);
+  const [sheetRevision, setSheetRevision] = useState(0);
+  const { sheetRef, busy, run } = useSheetPageAction();
 
   // 現在の種目のページ状態を取得（未設定なら {1, 1}）
   const getAppState = (a: Apparatus): AppPageState =>
@@ -170,12 +165,12 @@ export default function IndividualPage() {
     (async () => {
       const s = await db.sessions.get(sessionId);
       if (cancelled) return;
-      if (s) setSession(s);
       const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
       if (cancelled) return;
       recs.sort((a, b) => a.pageNumber - b.pageNumber);
       setPageRecords(recs);
       setPageStateByApp(initStateFromRecords(recs));
+      if (s) setSession(s);
       const img = await loadVaultImage();
       if (!cancelled) setVaultImg(img);
     })();
@@ -190,106 +185,53 @@ export default function IndividualPage() {
     return recs;
   };
 
-  const openPageList = async () => {
+  const openPageList = () => run(async () => {
     await refreshRecords();
     setShowPageList(true);
-  };
+  });
 
   const jumpToPage = (page: number) => {
     updateAppState(apparatus, { currentPage: page });
     setShowPageList(false);
   };
 
-  const deletePage = async (page: number) => {
-    if (!sessionId) return;
-    if (totalPages <= 1) return;
-    const ok = window.confirm(`${apparatus} の #${page} を削除しますか？`);
-    if (!ok) return;
-
-    // 現在の種目のみが対象
-    const targetRecords = pageRecords.filter(r => r.apparatus === apparatus && r.pageNumber === page);
-    const shiftedRecords = pageRecords.filter(r => r.apparatus === apparatus && r.pageNumber > page);
-    setDeletedPage({
-      apparatus,
-      page,
-      records: targetRecords,
-      shiftedRecords,
-      totalPages,
-    });
-
-    // 削除/リナンバリング中は JudgeSheet の自動保存を抑止する
-    flushSync(() => setIsDeleting(true));
-
-    // 削除対象が現在表示中ページなら一旦近接ページへ退避
-    if (page === currentPage) {
-      const interimPage = page < totalPages ? page + 1 : page - 1;
-      flushSync(() => updateAppState(apparatus, { currentPage: interimPage }));
-    }
-
-    await db.transaction('rw', db.memoRecords, async () => {
-      for (const rec of targetRecords) {
-        await db.memoRecords.delete(rec.id);
-      }
-      for (const rec of shiftedRecords) {
-        const newPage = rec.pageNumber - 1;
-        await db.memoRecords.delete(rec.id);
-        await db.memoRecords.put({
-          ...rec,
-          id: `individual:${sessionId}:${rec.apparatus}:${newPage}`,
-          pageNumber: newPage,
-          updatedAt: new Date(),
-        });
-      }
-    });
-
-    await refreshRecords();
-    const nextTotal = Math.max(1, totalPages - 1);
-    flushSync(() => {
+  const deletePage = (page: number) => {
+    if (!sessionId || totalPages <= 1 || !window.confirm(`${apparatus} の #${page} を削除しますか？`)) return;
+    return run(async () => {
+      const { removal, records } = await removeMemoPage({ sessionId, apparatus }, page);
+      setPageRecords(records);
+      setDeletedPage({ ...removal, apparatus });
       updateAppState(apparatus, {
-        totalPages: nextTotal,
-        currentPage: Math.min(currentPage >= page ? Math.max(1, currentPage - 1) : currentPage, nextTotal),
+        totalPages: totalPages - 1,
+        currentPage: currentPage > page ? currentPage - 1 : Math.min(currentPage, totalPages - 1),
       });
+      setSheetRevision(v => v + 1);
     });
-    queueMicrotask(() => setIsDeleting(false));
   };
 
-  const undoDeletePage = async () => {
-    if (!sessionId || !deletedPage) return;
-    await db.transaction('rw', db.memoRecords, async () => {
-      const shiftedDesc = [...deletedPage.shiftedRecords].sort((a, b) => b.pageNumber - a.pageNumber);
-      for (const original of shiftedDesc) {
-        const currentPageNo = original.pageNumber - 1;
-        const currentId = `individual:${sessionId}:${original.apparatus}:${currentPageNo}`;
-        await db.memoRecords.delete(currentId);
-        await db.memoRecords.put(original);
-      }
-      for (const rec of deletedPage.records) {
-        await db.memoRecords.put(rec);
-      }
+  const undoDeletePage = () => {
+    if (!sessionId || !deletedPage || deletedPage.apparatus !== apparatus) return;
+    return run(async () => {
+      const { records } = await restoreMemoPage({ sessionId, apparatus }, deletedPage);
+      setPageRecords(records);
+      updateAppState(apparatus, { totalPages: totalPages + 1, currentPage: deletedPage.page });
+      setDeletedPage(null);
+      setSheetRevision(v => v + 1);
     });
-    await refreshRecords();
-    updateAppState(deletedPage.apparatus, {
-      totalPages: deletedPage.totalPages,
-      currentPage: deletedPage.page,
-    });
-    setDeletedPage(null);
   };
 
-  if (!session || !sessionId) return null;
+  if (!session || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `individual:${sessionId}:${apparatus}:${currentPage}`;
 
-  const goPrev = () => {
-    if (currentPage > 1) updateAppState(apparatus, { currentPage: currentPage - 1 });
-  };
-  const goNext = () => {
-    if (currentPage < totalPages) updateAppState(apparatus, { currentPage: currentPage + 1 });
-  };
-  const addPage = () => {
+  const goPrev = () => run(() => updateAppState(apparatus, { currentPage: Math.max(1, currentPage - 1) }));
+  const goNext = () => run(() => updateAppState(apparatus, { currentPage: Math.min(totalPages, currentPage + 1) }));
+  const addPage = () => run(() => {
+    setDeletedPage(null);
     const newPage = totalPages + 1;
     updateAppState(apparatus, { currentPage: newPage, totalPages: newPage });
     setShowPageList(false);
-  };
+  });
 
   const handleApparatusChange = (a: Apparatus) => {
     setApparatus(a);
@@ -325,26 +267,31 @@ export default function IndividualPage() {
     </>
   );
 
+  const sheetCovered = showPageList;
+
   return (
-    <div className="relative h-full">
-      <JudgeSheet
-        key={recordId}
-        apparatus={apparatus}
-        judgeMode={session.judgeMode}
-        eJudgeCount={session.eJudgeCount}
-        recordId={recordId}
-        sessionId={sessionId}
-        sessionName={session.name}
-        mode="individual"
-        athleteName=""
-        pageNumber={currentPage}
-        showApparatusTabs={true}
-        toolbarExtra={pageNav}
-        onBack={() => { setShowPageList(true); }}
-        onHome={() => navigate('/')}
-        onApparatusChange={handleApparatusChange}
-        suppressSave={isDeleting}
-      />
+    <div className="relative h-full" inert={busy}>
+      <div className="h-full" inert={sheetCovered}>
+        <JudgeSheet
+          key={`${recordId}:${sheetRevision}`}
+          ref={sheetRef}
+          apparatus={apparatus}
+          judgeMode={session.judgeMode}
+          eJudgeCount={session.eJudgeCount}
+          recordId={recordId}
+          sessionId={sessionId}
+          sessionName={session.name}
+          mode="individual"
+          athleteName=""
+          pageNumber={currentPage}
+          showApparatusTabs={true}
+          toolbarExtra={pageNav}
+          onBack={openPageList}
+          onHome={() => navigate('/')}
+          onApparatusChange={handleApparatusChange}
+          suppressSave={sheetCovered}
+        />
+      </div>
 
       {/* サムネイル付きページ一覧パネル */}
       {showPageList && (
@@ -353,7 +300,7 @@ export default function IndividualPage() {
 
           <div className="relative m-auto w-[90vw] max-w-[900px] max-h-full bg-white dark:bg-gray-800
                           rounded-xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between shrink-0">
+            <div className="px-4 py-2 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-1 shrink-0">
               <h3 className="font-bold text-gray-700 dark:text-gray-300">
                 {apparatus} のページ一覧
               </h3>
@@ -362,7 +309,7 @@ export default function IndividualPage() {
                   className="px-3 py-1.5 min-h-[36px] rounded-lg bg-accent text-white font-bold text-sm">
                   + ページ追加
                 </button>
-                {deletedPage && (
+                {deletedPage?.apparatus === apparatus && (
                   <button onClick={undoDeletePage}
                     className="px-4 py-1.5 min-h-[36px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
                                dark:bg-amber-900/30 dark:text-amber-300">
@@ -378,7 +325,7 @@ export default function IndividualPage() {
 
             <div className="flex-1 overflow-y-auto p-3">
               <div className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${THUMB_W + 12}px, 1fr))` }}>
+                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
                 {/* 上が最新（高いページ番号が上）になるよう逆順 */}
                 {Array.from({ length: totalPages }, (_, i) => totalPages - i).map(page => {
                   const rec = recsForApp.find(r => r.pageNumber === page);
@@ -388,7 +335,7 @@ export default function IndividualPage() {
                       page={page}
                       rec={rec}
                       apparatus={apparatus}
-                      eJudgeCount={0}
+                      eJudgeCount={session.eJudgeCount}
                       vaultImg={vaultImg}
                       isActive={page === currentPage}
                       onClick={() => jumpToPage(page)}

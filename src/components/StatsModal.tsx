@@ -70,7 +70,7 @@ function setupCanvas(canvas: HTMLCanvasElement, w: number, h: number): CanvasRen
   canvas.width = w * DPR;
   canvas.height = h * DPR;
   canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
+  canvas.style.height = 'auto';
   const c = canvas.getContext('2d')!;
   c.scale(DPR, DPR);
   c.fillStyle = '#ffffff';
@@ -93,17 +93,10 @@ export default function StatsModal({
   const [trialTab, setTrialTab] = useState<TrialTab>('radar');
   const [compTab, setCompTab] = useState<CompTab>('hist');
   const [metric, setMetric] = useState<Metric>('final');
-  const [selectedAthletes, setSelectedAthletes] = useState<Set<string>>(new Set());
+  const [selectedAthletes, setSelectedAthletes] = useState(() => new Set(athletes.slice(0, 8)));
   const [sharing, setSharing] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  // 既定で全選手選択（試技会の最初の表示時）
-  useEffect(() => {
-    if (mode === 'trial' && selectedAthletes.size === 0 && athletes.length > 0) {
-      setSelectedAthletes(new Set(athletes.slice(0, Math.min(athletes.length, 8))));
-    }
-  }, [mode, athletes, selectedAthletes.size]);
 
   // ---- 共通データ抽出 ----
   // 試技会: 各選手×各種目の ScoredEntry
@@ -210,7 +203,7 @@ export default function StatsModal({
         });
       }
     }
-  }, [data, mode, trialTab, compTab, metric, selectedAthletes, trialEntries, compEntries, eJudgeCount]);
+  }, [data, mode, trialTab, compTab, metric, selectedAthletes, trialEntries, compEntries, eJudgeCount, apparatus]);
 
   // ---- 偏差値テーブル（試技会のみ） ----
   const deviationRows = useMemo(() => {
@@ -318,7 +311,7 @@ export default function StatsModal({
                   key={t.key}
                   onClick={() => (mode === 'trial' ? setTrialTab(t.key as TrialTab) : setCompTab(t.key as CompTab))}
                   className={`px-3 py-1.5 text-sm font-bold ${
-                    active ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                    active ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                   }`}
                 >
                   {t.label}
@@ -337,7 +330,7 @@ export default function StatsModal({
                   onClick={() => setMetric(m)}
                   className={`px-2 py-1 rounded text-xs font-bold ${
                     metric === m
-                      ? 'bg-primary text-white'
+                      ? 'bg-teal-100 text-teal-900 dark:bg-teal-900 dark:text-teal-100'
                       : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                   }`}
                 >
@@ -349,7 +342,7 @@ export default function StatsModal({
         </div>
 
         {/* コンテンツ */}
-        <div className="flex-1 overflow-auto p-4 bg-gray-50 dark:bg-gray-900">
+        <div className="flex-1 overflow-auto p-4 bg-white dark:bg-gray-900">
           {!data ? (
             <div className="text-center text-gray-400 py-10">読み込み中…</div>
           ) : (
@@ -391,14 +384,14 @@ export default function StatsModal({
 
               {/* 偏差値テーブル */}
               {mode === 'trial' && trialTab === 'deviation' && (
-                <div className="flex-1 overflow-auto bg-white dark:bg-gray-800 rounded-lg shadow">
+                <div className="flex-1 overflow-auto bg-white dark:bg-gray-800 rounded-lg border border-slate-200 dark:border-slate-700">
                   <DeviationTable rows={deviationRows ?? []} />
                 </div>
               )}
 
               {/* Canvas */}
               {showCanvas && (
-                <div className="flex-1 flex items-start justify-center bg-white dark:bg-gray-800 rounded-lg shadow p-2 overflow-auto">
+                <div className="flex-1 flex items-start justify-center bg-white dark:bg-gray-800 rounded-lg border border-slate-200 dark:border-slate-700 p-2 overflow-auto">
                   <canvas ref={canvasRef} className="max-w-full" />
                 </div>
               )}
@@ -416,7 +409,7 @@ export default function StatsModal({
           <button
             onClick={handleShare}
             disabled={sharing || !data}
-            className="ml-auto px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-bold hover:bg-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px] flex items-center gap-1.5"
+            className="ml-auto px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300 text-sm font-bold hover:bg-teal-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px] flex items-center gap-1.5"
             title="現在のチャートを画像で共有"
           >
             {sharing ? (
@@ -455,7 +448,7 @@ export default function StatsModal({
             <button
               onClick={handleShare}
               disabled={sharing || !data}
-              className="px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-bold hover:bg-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300 text-sm font-bold hover:bg-teal-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
               title="現在のチャートを画像で共有"
             >
               {sharing ? (

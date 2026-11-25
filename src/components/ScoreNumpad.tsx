@@ -1,165 +1,133 @@
 import { useEffect, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
 
 interface Props {
   initial: number | undefined;
   label: string;
-  min?: number;            // 範囲下限（含む）。デフォルト 0
-  max?: number;            // 範囲上限（含む）
-  onChange: (value: number | undefined) => void;  // 押すたびに値を通知（自動保存）
+  defaultIntegerDigits?: 1 | 2;
+  min?: number;
+  max?: number;
+  onChange: (value: number | undefined) => void;
   onClose: () => void;
 }
 
-// 数字テンキー: タップごとに親へ値を反映（保存）。OKボタンは無く、タップ外/閉じるで終了。
-// 整数部を1桁押した時点で自動的に小数点を挿入し、「X.」状態にする。
-// 10.0 のみ別ボタンで一発入力。
-export default function ScoreNumpad({ initial, label, min = 0, max, onChange, onClose }: Props) {
-  const [text, setText] = useState<string>(initial !== undefined ? String(initial) : '');
-  const [error, setError] = useState<string | null>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
+const keys = ['7', '8', '9', '⌫', '4', '5', '6', 'クリア', '1', '2', '3', '10.0', '0', '閉じる'];
 
-  // text 変化を親に伝搬。中間状態 ("8.") は末尾の点を取り除いた値を渡す。
-  useEffect(() => {
-    if (text === '') {
-      onChange(undefined);
-      setError(null);
-      return;
-    }
-    const parseText = text.endsWith('.') ? text.slice(0, -1) : text;
-    if (parseText === '') return;
-    const n = Number(parseText);
-    if (!Number.isFinite(n)) return;
-    if (n < min || (typeof max === 'number' && n > max)) {
-      setError(`${min}〜${max ?? '∞'} の範囲で入力してください`);
-      return;
-    }
-    setError(null);
-    onChange(n);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [text]);
+export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, min = 0, max, onChange, onClose }: Props) {
+  const [text, setText] = useState(() => {
+    if (initial === undefined) return '';
+    return Number.isInteger(initial) ? initial + '.' : String(initial);
+  });
+  const [integerDigits, setIntegerDigits] = useState(initial === undefined || max !== undefined ? defaultIntegerDigits : Math.min(2, Math.trunc(initial).toString().length));
+  const [error, setError] = useState('');
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Enter') onClose();
-      else if (e.key === 'Backspace') backspace();
-      else if (/^[0-9]$/.test(e.key)) press(e.key);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const el = dialog.current;
+    el?.showModal();
+    el?.focus();
+    return () => el?.close();
   }, []);
 
-  // 数字を押した時の処理
-  // - 空 → "X." （整数部1桁＋自動小数点）
-  // - "X." → "X.Y"
-  // - "X.Y" → "X.YZ"
-  // - "X.YZ" → "X.YZW"（小数3桁まで）
-  // ※ 10 が必要な場合は「10.0」ボタンを使う
-  const press = (ch: string) => {
-    setText(prev => {
-      // 末尾が "." なら小数部に追記
-      if (prev.endsWith('.')) {
-        return prev + ch;
-      }
-      // 既に小数部がある場合は末尾に追加（最大3桁）
-      if (prev.includes('.')) {
-        const decLen = prev.length - prev.indexOf('.') - 1;
-        if (decLen >= 3) return prev;
-        return prev + ch;
-      }
-      // 整数のみの状態（通常は空のはず。空なら "X." に。それ以外は無視）
-      if (prev === '') {
-        return ch + '.';
-      }
-      // ここに来るのは backspace で "X.X" → "X" になった等、特殊な場合のみ
-      return prev + ch;
-    });
+  const edit = (next: string) => {
+    setText(next);
+    const value = next === '' ? undefined : Number(next);
+    if (value !== undefined && (value < min || (max !== undefined && value > max))) {
+      setError(max === undefined ? `${min} 以上で入力してください` : `${min}〜${max} の範囲で入力してください`);
+      return;
+    }
+    setError('');
+    onChange(value);
   };
 
-  // backspace: 1文字削除。"X." → "" にして直前の自動小数点もまとめて消す。
-  const backspace = () => {
-    setText(prev => {
-      if (prev === '') return prev;
-      // "X." の状態は1文字ではなく整数＋小数点が両方消える
-      if (prev.length === 2 && prev.endsWith('.')) return '';
-      return prev.slice(0, -1);
-    });
+  const press = (key: string) => {
+    switch (key) {
+      case '閉じる':
+        onClose();
+        break;
+      case 'クリア':
+        edit('');
+        break;
+      case '⌫':
+        edit(text.endsWith('.') ? text.slice(0, -2) : text.slice(0, -1));
+        break;
+      case '.':
+        if (!text.includes('.')) edit((text || '0') + '.');
+        break;
+      case '10.0':
+        edit(key);
+        break;
+      default:
+        if (!text.includes('.')) {
+          const digits = text + key;
+          edit(digits.length >= integerDigits ? digits + '.' : digits);
+        } else if (text.length - text.indexOf('.') <= 3) edit(text + key);
+    }
   };
 
-  const clear = () => setText('');
-
-  const setTen = () => setText('10.0');
-
-  const onBgClick = (e: React.MouseEvent) => {
-    if (e.target === overlayRef.current) onClose();
+  const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const key = event.key;
+    if (/^\d$/.test(key)) press(key);
+    else if (key === '.') press('.');
+    else if (key === 'Backspace') press('⌫');
+    else if (key === 'Delete') press('クリア');
+    else if (key === 'Enter') onClose();
+    else return;
+    event.preventDefault();
   };
 
   return (
-    <div
-      ref={overlayRef}
-      onClick={onBgClick}
-      className="fixed inset-0 z-[100] bg-black/40 flex items-center justify-center"
-      style={{ touchAction: 'manipulation' }}
+    <dialog
+      ref={dialog}
+      tabIndex={-1}
+      aria-labelledby="numpad-label"
+      onKeyDown={onKeyDown}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose();
+      }}
+      className="score-pad m-auto w-80 max-w-[94vw] max-h-[94dvh] overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-2xl dark:bg-slate-800 dark:text-white"
     >
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-4 w-72 max-w-[90vw]">
-        <div className="flex items-center justify-between mb-1">
-          <div className="text-xs text-gray-500 dark:text-gray-400">
-            {label}
-            {typeof max === 'number' && (
-              <span className="ml-2 text-gray-400">({min}〜{max})</span>
-            )}
-          </div>
-          <button onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 text-lg w-8 h-8 flex items-center justify-center">
-            ×
-          </button>
-        </div>
-        <div className="bg-gray-100 dark:bg-gray-900 rounded-lg px-4 py-3 mb-2 text-right text-3xl font-mono text-gray-900 dark:text-gray-100 min-h-[60px] flex items-center justify-end">
-          {text || <span className="text-gray-400">―</span>}
-        </div>
-        {error && (
-          <div className="text-xs text-danger mb-2">{error}</div>
-        )}
-        <div className="grid grid-cols-4 gap-2">
-          {['7', '8', '9'].map(d => (
-            <button key={d} onClick={() => press(d)}
-              className="h-14 rounded-lg bg-gray-100 dark:bg-gray-700 text-2xl font-bold text-gray-800 dark:text-gray-100 active:scale-95 hover:bg-gray-200 dark:hover:bg-gray-600">
-              {d}
-            </button>
-          ))}
-          <button onClick={backspace}
-            className="h-14 rounded-lg bg-gray-200 dark:bg-gray-600 text-xl font-bold text-gray-700 dark:text-gray-200 active:scale-95">
-            ⌫
-          </button>
-          {['4', '5', '6'].map(d => (
-            <button key={d} onClick={() => press(d)}
-              className="h-14 rounded-lg bg-gray-100 dark:bg-gray-700 text-2xl font-bold text-gray-800 dark:text-gray-100 active:scale-95 hover:bg-gray-200 dark:hover:bg-gray-600">
-              {d}
-            </button>
-          ))}
-          <button onClick={clear}
-            className="h-14 rounded-lg bg-gray-200 dark:bg-gray-600 text-xs font-bold text-gray-700 dark:text-gray-200 active:scale-95">
-            クリア
-          </button>
-          {['1', '2', '3'].map(d => (
-            <button key={d} onClick={() => press(d)}
-              className="h-14 rounded-lg bg-gray-100 dark:bg-gray-700 text-2xl font-bold text-gray-800 dark:text-gray-100 active:scale-95 hover:bg-gray-200 dark:hover:bg-gray-600">
-              {d}
-            </button>
-          ))}
-          <button onClick={setTen}
-            className="h-14 rounded-lg bg-accent/10 text-accent text-sm font-bold active:scale-95 hover:bg-accent/20">
-            10.0
-          </button>
-          <button onClick={() => press('0')}
-            className="h-14 rounded-lg bg-gray-100 dark:bg-gray-700 text-2xl font-bold text-gray-800 dark:text-gray-100 active:scale-95 hover:bg-gray-200 dark:hover:bg-gray-600 col-span-3">
-            0
-          </button>
-          <button onClick={onClose}
-            className="h-14 rounded-lg bg-accent text-white text-base font-bold active:scale-95">
-            閉じる
-          </button>
-        </div>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h2 id="numpad-label" className="font-bold">{label}</h2>
+        <button onClick={onClose} aria-label="テンキーを閉じる" className="h-11 w-11 rounded-xl text-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">×</button>
       </div>
-    </div>
+      <div className="mb-3 flex min-h-16 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
+        <span className="text-xs text-slate-600 dark:text-slate-300">{max !== undefined ? `${min}〜${max}` : ''}</span>
+        <output aria-label="入力値" className="font-mono text-3xl tabular-nums">{text || '―'}</output>
+      </div>
+      {max === undefined && (
+        <div className="mb-3 flex items-center gap-1 text-sm" role="group" aria-label="整数部の桁数">
+          <span className="mr-auto text-slate-600 dark:text-slate-300">整数部</span>
+          {[1, 2].map(n => (
+            <button key={n} aria-pressed={integerDigits === n}
+              onClick={() => {
+                setIntegerDigits(n);
+                if (/^\d\.?$/.test(text)) {
+                  const digit = text[0];
+                  setText(n === 1 ? digit + '.' : digit);
+                }
+              }}
+              className="min-h-11 rounded-lg border border-slate-300 px-3 aria-pressed:border-teal-700 aria-pressed:bg-teal-700 aria-pressed:text-white">
+              {n}桁
+            </button>
+          ))}
+        </div>
+      )}
+      {error && <div role="alert" className="mb-2 text-xs text-danger">{error}</div>}
+      <div className="grid grid-cols-4 gap-2">
+        {keys.map(key => (
+          <button
+            key={key}
+            aria-label={key === '⌫' ? '1文字削除' : undefined}
+            onClick={() => press(key)}
+            className={`score-pad-key ${key === '0' ? 'col-span-3' : ''} ${key === '閉じる' ? 'score-pad-done' : ''}`}
+          >{key}</button>
+        ))}
+      </div>
+    </dialog>
   );
 }

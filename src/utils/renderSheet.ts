@@ -19,6 +19,46 @@ const ND_WIDTH_RATIO = 0.2;
 const LINE_WIDTH = 2;
 const HLINE_LEFT_MARGIN = 10;
 
+// ---------- ベジェ曲線描画 ----------
+export function drawSmoothStroke(c: CanvasRenderingContext2D, s: StrokeData) {
+  const pts = s.points;
+  if (pts.length === 0) return;
+  const width = s.width ?? LINE_WIDTH;
+  if (pts.length === 1) {
+    c.fillStyle = s.color;
+    c.beginPath();
+    c.arc(pts[0].x, pts[0].y, width / 2, 0, Math.PI * 2);
+    c.fill();
+    return;
+  }
+  c.strokeStyle = s.color;
+  c.lineWidth = width;
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+  c.globalCompositeOperation = 'source-over';
+  c.beginPath();
+  c.moveTo(pts[0].x, pts[0].y);
+
+  if (pts.length === 2) {
+    c.lineTo(pts[1].x, pts[1].y);
+  } else {
+    // 二次ベジェ曲線: 隣接2点の中点を通過点にし、元の点をコントロールポイントに
+    for (let i = 0; i < pts.length - 1; i++) {
+      const curr = pts[i];
+      const next = pts[i + 1];
+      if (i === pts.length - 2) {
+        // 最終セグメント: 終点へ直接
+        c.quadraticCurveTo(curr.x, curr.y, next.x, next.y);
+      } else {
+        const mx = (curr.x + next.x) / 2;
+        const my = (curr.y + next.y) / 2;
+        c.quadraticCurveTo(curr.x, curr.y, mx, my);
+      }
+    }
+  }
+  c.stroke();
+}
+
 interface HLine { y: number; right: number }
 
 // 跳馬画像キャッシュ
@@ -312,35 +352,7 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
 
   c.restore();
 
-  // --- ストローク描画（ベジェ曲線 — JudgeSheet と同一） ---
-  for (const s of strokes) {
-    const pts = s.points;
-    if (pts.length < 2) continue;
-    c.strokeStyle = s.color;
-    c.lineWidth = s.width ?? LINE_WIDTH;
-    c.lineCap = 'round';
-    c.lineJoin = 'round';
-    c.globalCompositeOperation = 'source-over';
-    c.beginPath();
-    c.moveTo(pts[0].x, pts[0].y);
-
-    if (pts.length === 2) {
-      c.lineTo(pts[1].x, pts[1].y);
-    } else {
-      for (let i = 0; i < pts.length - 1; i++) {
-        const curr = pts[i];
-        const next = pts[i + 1];
-        if (i === pts.length - 2) {
-          c.quadraticCurveTo(curr.x, curr.y, next.x, next.y);
-        } else {
-          const mx = (curr.x + next.x) / 2;
-          const my = (curr.y + next.y) / 2;
-          c.quadraticCurveTo(curr.x, curr.y, mx, my);
-        }
-      }
-    }
-    c.stroke();
-  }
+  for (const stroke of strokes) drawSmoothStroke(c, stroke);
 
   drawScoreFooter(c, {
     w,

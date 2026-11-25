@@ -1,12 +1,12 @@
-import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
-import type { ReactNode } from 'react';
+import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
-import type { StrokeData } from '../db/database';
+import { drawSmoothStroke } from '../utils/renderSheet';
 import { loadJudgeSettings, updateJudgeSettings } from '../utils/settings';
 import ScoreInputBar from './ScoreInputBar';
 import { calcFinal, emptyScores, hasAnyScore } from '../utils/scoreCalc';
@@ -23,7 +23,10 @@ type UndoOp =
   | { type: 'erase'; items: Array<{ stroke: Stroke; index: number }> }
   | { type: 'clear'; strokes: Stroke[]; lines: HLine[] };
 
+export interface JudgeSheetHandle { flush: () => Promise<void> }
+
 interface Props {
+  ref?: Ref<JudgeSheetHandle>;
   apparatus: Apparatus;
   judgeMode: 'D' | 'E' | 'D/E';
   eJudgeCount: number;
@@ -125,38 +128,6 @@ function queryNear(grid: SpatialGrid, p: Point, radius: number): Set<number> {
     }
   }
   return result;
-}
-
-// ---------- ベジェ曲線描画 ----------
-function drawSmoothStroke(c: CanvasRenderingContext2D, s: Stroke) {
-  const pts = s.points;
-  if (pts.length < 2) return;
-  c.strokeStyle = s.color;
-  c.lineWidth = s.width;
-  c.lineCap = 'round';
-  c.lineJoin = 'round';
-  c.globalCompositeOperation = 'source-over';
-  c.beginPath();
-  c.moveTo(pts[0].x, pts[0].y);
-
-  if (pts.length === 2) {
-    c.lineTo(pts[1].x, pts[1].y);
-  } else {
-    // 二次ベジェ曲線: 隣接2点の中点を通過点にし、元の点をコントロールポイントに
-    for (let i = 0; i < pts.length - 1; i++) {
-      const curr = pts[i];
-      const next = pts[i + 1];
-      if (i === pts.length - 2) {
-        // 最終セグメント: 終点へ直接
-        c.quadraticCurveTo(curr.x, curr.y, next.x, next.y);
-      } else {
-        const mx = (curr.x + next.x) / 2;
-        const my = (curr.y + next.y) / 2;
-        c.quadraticCurveTo(curr.x, curr.y, mx, my);
-      }
-    }
-  }
-  c.stroke();
 }
 
 // インクリメンタル: 直近追加された点だけを描画（Active Canvas 用）
@@ -264,7 +235,70 @@ function logPtr(entry: Omit<PtrLogEntry, 't'>) {
 // ポインター入力の最終時刻（自動復旧の判定用）
 const STALE_POINTER_MS = 1500;
 
+function Stopwatch() {
+  const [elapsed, setElapsed] = useState(0);
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
+  const stopwatchRunning = startedAt !== null;
+  const stopwatchMs = elapsed + (startedAt === null ? 0 : now - startedAt);
+  useEffect(() => {
+    if (startedAt === null) return;
+    const timer = window.setInterval(() => setNow(performance.now()), 100);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+  const toggleStopwatch = () => {
+    const time = performance.now();
+    if (startedAt === null) {
+      setNow(time);
+      setStartedAt(time);
+    } else {
+      setElapsed(elapsed + time - startedAt);
+      setStartedAt(null);
+    }
+  };
+  const resetStopwatch = () => { setElapsed(0); setStartedAt(null); };
+  const minutes = Math.floor(stopwatchMs / 60000);
+  const seconds = Math.floor(stopwatchMs / 1000) % 60;
+  const tenths = Math.floor(stopwatchMs / 100) % 10;
+
+  return (
+    <>
+      <button
+        onClick={toggleStopwatch}
+        title={stopwatchRunning ? '停止' : '開始'}
+        aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
+        className={`shrink-0 px-4 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[110px]
+                    border transition-colors inline-flex items-center justify-center gap-2
+                    ${stopwatchRunning
+                      ? 'bg-success/10 border-success text-success'
+                      : stopwatchMs > 0
+                        ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
+                        : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100'}`}
+      >
+        {stopwatchRunning && (
+          <span className="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" aria-hidden />
+        )}
+        <span>{minutes}:{String(seconds).padStart(2, '0')}.{tenths}</span>
+      </button>
+      <button
+        onClick={resetStopwatch}
+        disabled={stopwatchMs === 0 && !stopwatchRunning}
+        title="リセット"
+        aria-label="ストップウォッチをリセット"
+        className="shrink-0 px-2 py-1.5 rounded-lg text-base font-bold min-h-[44px] min-w-[44px]
+                   bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-400
+                   border border-gray-300 dark:border-gray-600
+                   hover:bg-gray-100 dark:hover:bg-gray-600
+                   disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        ⟲
+      </button>
+    </>
+  );
+}
+
 export default function JudgeSheet({
+  ref,
   apparatus,
   judgeMode,
   eJudgeCount,
@@ -291,44 +325,6 @@ export default function JudgeSheet({
   const rotationIdRef = useRef(rotationId);
   useEffect(() => { rotationIdRef.current = rotationId; }, [rotationId]);
 
-  // ===== ストップウォッチ =====
-  const [stopwatchMs, setStopwatchMs] = useState(0);
-  const [stopwatchRunning, setStopwatchRunning] = useState(false);
-  const stopwatchLastTick = useRef<number>(0); // 直前 rAF タイムスタンプ
-  const stopwatchRafId = useRef<number | null>(null);
-  useEffect(() => {
-    if (!stopwatchRunning) {
-      if (stopwatchRafId.current !== null) cancelAnimationFrame(stopwatchRafId.current);
-      stopwatchRafId.current = null;
-      return;
-    }
-    stopwatchLastTick.current = performance.now();
-    const tick = (now: number) => {
-      const dt = now - stopwatchLastTick.current;
-      stopwatchLastTick.current = now;
-      setStopwatchMs(prev => prev + dt);
-      stopwatchRafId.current = requestAnimationFrame(tick);
-    };
-    stopwatchRafId.current = requestAnimationFrame(tick);
-    return () => {
-      if (stopwatchRafId.current !== null) cancelAnimationFrame(stopwatchRafId.current);
-      stopwatchRafId.current = null;
-    };
-  }, [stopwatchRunning]);
-  // ページ遷移 (recordId 変化) でリセット
-  useEffect(() => {
-    setStopwatchRunning(false);
-    setStopwatchMs(0);
-  }, [recordId]);
-  const formatStopwatch = (ms: number): string => {
-    const total = Math.max(0, ms);
-    const m = Math.floor(total / 60000);
-    const s = Math.floor((total % 60000) / 1000);
-    const t = Math.floor((total % 1000) / 100);
-    return `${m}:${s.toString().padStart(2, '0')}.${t}`;
-  };
-  const toggleStopwatch = () => setStopwatchRunning(r => !r);
-  const resetStopwatch = () => { setStopwatchRunning(false); setStopwatchMs(0); };
   // === Refs ===
   const staticCanvasRef = useRef<HTMLCanvasElement>(null);
   const activeCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -346,7 +342,6 @@ export default function JudgeSheet({
   const draggingLineIdx = useRef<number | null>(null);
   const draggingHandle = useRef<'left' | 'right' | null>(null); // どちらのハンドルをドラッグ中か
   const cur = useRef<Stroke | null>(null);
-  const curDrawnIndex = useRef(0); // Active Canvas にどこまで描画済みか
   const colorRef = useRef('#000000');
   const settingsRef = useRef(loadJudgeSettings());
   const lineWidthRef = useRef(settingsRef.current.penWidth);
@@ -354,9 +349,13 @@ export default function JudgeSheet({
   const drawing = useRef(false);
   const activePointerId = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // scrubDirs等のリアルタイム追跡は廃止 → finishStroke内でまとめて分析
   const sizeRef = useRef({ w: 0, h: 0 });
   const prevRecordId = useRef<string>('');
+  const loadedRecordId = useRef<string | null>(null);
+  const lastWrite = useRef<Promise<void> | null>(null);
+  const failedWriteId = useRef<string | null>(null);
+  const [saveErrorId, setSaveErrorId] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<{ id: string; failed: boolean } | null>(null);
   const prevApparatus = useRef<Apparatus>(apparatus);
   const prevAthleteName = useRef(athleteName);
   const prevPageNumber = useRef(pageNumber);
@@ -389,7 +388,7 @@ export default function JudgeSheet({
   // 復旧ボタンから呼ぶための ref（useEffect 内で実体をセット）
   const resetStuckStateRef = useRef<() => void>(() => {});
 
-  const ndItems = getNDChecklist(apparatus);
+  const ndItems = useMemo(() => getNDChecklist(apparatus), [apparatus]);
   const hasND = ndItems.length > 0;
   const hasCV = apparatus === 'FX' || apparatus === 'HB';
   const apparatusInfo = APPARATUS_LIST.find(a => a.code === apparatus);
@@ -439,10 +438,11 @@ export default function JudgeSheet({
     saveDigitalAthleteName?: string,
   ) => {
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
     const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
-    db.memoRecords.put({
+    const write = db.memoRecords.put({
       id,
       sessionId,
       athleteName: saveAthleteName,
@@ -456,7 +456,21 @@ export default function JudgeSheet({
       digitalAthleteName: saveDigitalAthleteName,
       rotationId: rotationIdRef.current,
       updatedAt: new Date(),
-    });
+    }).then(() => {});
+    lastWrite.current = write;
+    void write.then(
+      () => {
+        if (lastWrite.current !== write) return;
+        failedWriteId.current = null;
+        setSaveErrorId(null);
+      },
+      () => {
+        if (lastWrite.current !== write) return;
+        failedWriteId.current = id;
+        setSaveErrorId(id);
+      },
+    );
+    return write;
   }, [sessionId]);
 
   // --- デバウンス保存 ---
@@ -464,7 +478,7 @@ export default function JudgeSheet({
   useEffect(() => {
     saveRef.current = () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
-      if (suppressSaveRef.current) return;
+      if (suppressSaveRef.current || loadedRecordId.current !== recordId) return;
       // 現在の値をキャプチャ
       const id = recordId;
       const a = apparatus;
@@ -642,24 +656,25 @@ export default function JudgeSheet({
         );
       }
     }
+    let cancelled = false;
+    loadedRecordId.current = null;
     prevRecordId.current = recordId;
     prevApparatus.current = apparatus;
     prevAthleteName.current = athleteName;
     prevPageNumber.current = pageNumber;
 
     db.memoRecords.get(recordId).then((saved) => {
+      if (cancelled) return;
+      loadedRecordId.current = recordId;
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
       // デジタルスコアの読み込み（人数差を吸収）
       const loadedScores = saved?.digitalScores;
-      if (loadedScores) {
-        const e = loadedScores.e.slice(0, eJudgeCount);
-        while (e.length < eJudgeCount) e.push(undefined);
-        setDigitalScores({ ...loadedScores, e });
-      } else {
-        setDigitalScores(emptyScores(eJudgeCount));
-      }
+      const scores = loadedScores ? { ...loadedScores, e: loadedScores.e.slice(0, eJudgeCount) } : emptyScores(eJudgeCount);
+      while (scores.e.length < eJudgeCount) scores.e.push(undefined);
+      digitalScoresRef.current = scores;
+      setDigitalScores(scores);
       // 旧フォーマット(number[])からの移行対応
       const rawLines = saved?.lines ?? [];
       horizontalLines.current = rawLines.map((l: HLine | number) =>
@@ -687,10 +702,13 @@ export default function JudgeSheet({
       redoStack.current = [];
       redrawStatic();
       clearActive();
-      // FIX: 横線削除ボタンの表示条件は horizontalLines.current.length に依存するが、
-      // ref 変更だけでは再レンダーされない。読込時に setTick で表示を更新。
-      setTick(t => t + 1);
+      setLoadState({ id: recordId, failed: false });
+    }).catch(() => {
+      if (cancelled) return;
+      loadedRecordId.current = null;
+      setLoadState({ id: recordId, failed: true });
     });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordId]);
 
@@ -744,39 +762,21 @@ export default function JudgeSheet({
   const getActiveCtxRef = useRef(getActiveCtx);
   useEffect(() => { getActiveCtxRef.current = getActiveCtx; }, [getActiveCtx]);
 
-  // ページ離脱時に即時保存
+  // 最後の線を消した直後やアプリを隠した時も、保留中の変更を現在のレコードに書き込む。
+  const flushPendingSave = useCallback(() => {
+    if (!saveTimer.current && failedWriteId.current !== prevRecordId.current) {
+      return lastWrite.current ?? Promise.resolve();
+    }
+    return flushSave(
+      prevRecordId.current, strokes.current, prevApparatus.current, prevAthleteName.current,
+      prevPageNumber.current, undefined, digitalScoresRef.current, digitalAthleteNameRef.current,
+    );
+  }, [flushSave]);
+  useImperativeHandle(ref, () => ({ flush: flushPendingSave }), [flushPendingSave]);
   useEffect(() => {
-    return () => {
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      const id = prevRecordId.current;
-      const scores = digitalScoresRef.current;
-      const dn = digitalAthleteNameRef.current;
-      const hasDigitalName = !!dn;
-      if (id && (strokes.current.length > 0 || horizontalLines.current.length > 0 || hasAnyScore(scores) || hasDigitalName)) {
-        const { w, h } = sizeRef.current;
-        const data: StrokeData[] = strokes.current.map(s => ({ points: s.points, color: s.color, width: s.width }));
-        db.memoRecords.put({
-          id,
-          sessionId,
-          athleteName: prevAthleteName.current,
-          apparatus: prevApparatus.current,
-          pageNumber: prevPageNumber.current,
-          strokes: data,
-          lines: horizontalLines.current.length > 0 ? horizontalLines.current : undefined,
-          canvasW: w || undefined,
-          canvasH: h || undefined,
-          digitalScores: hasAnyScore(scores) ? scores : undefined,
-          digitalAthleteName: dn,
-          rotationId: rotationIdRef.current,
-          updatedAt: new Date(),
-        });
-      }
-    };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return () => { void flushPendingSave(); };
+  }, [flushPendingSave]);
 
-  // ========== ネイティブ Pointer Events（2層Canvas版・安定化） ==========
-  // 依存配列を空にし、ref 経由で最新の関数を参照。描画中にリスナーが再登録されることを防ぐ。
   useEffect(() => {
     const activeCv = activeCanvasRef.current;
     if (!activeCv) return;
@@ -788,8 +788,7 @@ export default function JudgeSheet({
       try { return activeCv.hasPointerCapture(id); } catch { return false; }
     };
 
-    const getPos = (e: PointerEvent): Point => {
-      const r = activeCv.getBoundingClientRect();
+    const getPos = (e: PointerEvent, r = activeCv.getBoundingClientRect()): Point => {
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
 
@@ -802,19 +801,18 @@ export default function JudgeSheet({
     };
 
     const finishStroke = () => {
-      if (!drawing.current || !cur.current) return;
-      logPtr({ ev: 'finish', d: drawing.current, a: activePointerId.current, note: `pts=${cur.current.points.length}` });
+      if (!drawing.current) return;
+      logPtr({ ev: 'finish', d: drawing.current, a: activePointerId.current, note: `pts=${cur.current?.points.length ?? 0}` });
       releaseCapture(activePointerId.current);
       drawing.current = false;
       activePointerId.current = null;
       const finished = cur.current;
       cur.current = null;
-      curDrawnIndex.current = 0;
 
       // Active Canvas クリア
       clearActiveRef.current();
 
-      if (finished.points.length < 2) return;
+      if (!finished) return;
 
       // 確定ストロークを Static Canvas に描画
       const sc = getStaticCtxRef.current();
@@ -866,6 +864,8 @@ export default function JudgeSheet({
       lastPtrEventTime = now;
 
       const isTouch = e.pointerType === 'touch';
+      if (isTouch && drawing.current) return; // 手のひらが横線のハンドルに触れても筆記を継続する
+      if (!isTouch && drawing.current) resetStuckState();
       const p = getPos(e);
       logPtr({ ev: 'down', pt: e.pointerType, pid: e.pointerId, x: p.x, y: p.y, pr: e.pressure, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
 
@@ -878,7 +878,6 @@ export default function JudgeSheet({
           if (!onLeft && !onRight) continue;
 
           e.preventDefault();
-          if (drawing.current) finishStroke();
 
           // 消しゴムモード: ハンドルタップでこの線を削除
           if (eraserMode.current) {
@@ -903,7 +902,6 @@ export default function JudgeSheet({
       if (isTouch) return;
 
       e.preventDefault();
-      if (drawing.current) finishStroke();
       activePointerId.current = e.pointerId;
       // FIX: iPad PWA で Apple Pencil のポインターを途中で見失わないよう capture
       try { activeCv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -911,15 +909,16 @@ export default function JudgeSheet({
       // 消しゴムモード
       if (eraserMode.current) {
         drawing.current = true;
-        cur.current = { points: [p], color: '', width: 0 }; // ダミー（finishStroke 用）
+        cur.current = null;
         eraseAt(p);
         drawEraserCursor(p);
         return;
       }
 
       drawing.current = true;
-      curDrawnIndex.current = 0;
       cur.current = { points: [p], color: colorRef.current, width: lineWidthRef.current };
+      const ac = getActiveCtxRef.current();
+      if (ac) drawSmoothStroke(ac, cur.current);
     };
 
     const onMove = (e: PointerEvent) => {
@@ -929,18 +928,18 @@ export default function JudgeSheet({
         logPtr({ ev: 'mismatch', pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current });
       }
       if (!drawing.current || e.pointerId !== activePointerId.current) return;
-      // Apple Pencil が接触を終えたのに pointerup が届かず、hover の move だけ来るケースを完了扱いにする。
-      if (e.pointerType === 'pen' && e.buttons === 0 && draggingLineIdx.current === null) {
-        logPtr({ ev: 'pen-hover-finish', pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current });
-        finishStroke();
-        return;
-      }
       // 間引きしてmove logを残す（直近の流れを把握）
       moveLogCounter++;
       if (moveLogCounter % 30 === 0) {
         logPtr({ ev: 'move', pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
       }
       e.preventDefault();
+
+      const hovering = e.pointerType === 'pen' && e.buttons === 0 && e.pressure === 0;
+      if (hovering && !cur.current) {
+        resetStuckState();
+        return;
+      }
 
       // 横線ハンドルドラッグ中
       if (draggingLineIdx.current !== null && draggingHandle.current) {
@@ -969,27 +968,25 @@ export default function JudgeSheet({
 
       if (!cur.current) return;
 
-      // FIX: getCoalescedEvents() は Safari で空配列を返す場合がある
-      /* eslint-disable @typescript-eslint/no-explicit-any -- getCoalescedEvents is not in PointerEvent type yet */
-      const coalesced: PointerEvent[] = typeof (e as any).getCoalescedEvents === 'function'
-        ? (e as any).getCoalescedEvents()
-        : [];
-      /* eslint-enable @typescript-eslint/no-explicit-any */
-      const events: PointerEvent[] = coalesced.length > 0 ? coalesced : [e];
-      const prevDrawn = curDrawnIndex.current;
-
-      for (const ce of events) {
-        const p = getPos(ce);
-        const pts = cur.current!.points;
-        pts.push(p);
+      const rect = activeCv.getBoundingClientRect();
+      const stroke = cur.current;
+      const fromIndex = stroke.points.length;
+      const append = (sample: PointerEvent) => {
+        const point = getPos(sample, rect);
+        const last = stroke.points[stroke.points.length - 1];
+        if (last.x !== point.x || last.y !== point.y) stroke.points.push(point);
+      };
+      for (const sample of e.getCoalescedEvents?.() ?? []) {
+        if (!hovering || sample.buttons !== 0 || sample.pressure > 0) append(sample);
       }
-
-      // フリーハンド: Active Canvas にインクリメンタル曲線描画
+      if (hovering) {
+        logPtr({ ev: 'pen-hover-finish', pt: e.pointerType, pid: e.pointerId });
+        finishStroke();
+        return;
+      }
+      append(e);
       const ac = getActiveCtxRef.current();
-      if (ac && cur.current) {
-        drawIncrementalSmooth(ac, cur.current.points, cur.current.color, cur.current.width, prevDrawn);
-        curDrawnIndex.current = cur.current.points.length - 1;
-      }
+      if (ac) drawIncrementalSmooth(ac, stroke.points, stroke.color, stroke.width, fromIndex);
     };
 
     const onUp = (e: PointerEvent) => {
@@ -1009,6 +1006,12 @@ export default function JudgeSheet({
       }
 
       const wasEraser = eraserMode.current;
+      // 素早い払いでは move が届かず、離した位置が唯一の終点になる。
+      if (e.type === 'pointerup' && cur.current) {
+        const point = getPos(e);
+        const last = cur.current.points[cur.current.points.length - 1];
+        if (point.x !== last.x || point.y !== last.y) cur.current.points.push(point);
+      }
       finishStroke();
       // 消しゴム使用後は自動でペンに戻る
       if (wasEraser) {
@@ -1074,7 +1077,7 @@ export default function JudgeSheet({
         drawing.current = false;
         activePointerId.current = null;
         saveRef.current();
-      } else if (drawing.current && cur.current && cur.current.points.length >= 2) {
+      } else if (drawing.current) {
         finishStroke();
       } else {
         releaseCapture(activePointerId.current);
@@ -1083,7 +1086,6 @@ export default function JudgeSheet({
         cur.current = null;
         clearActiveRef.current();
       }
-      curDrawnIndex.current = 0;
       draggingLineIdx.current = null;
       draggingHandle.current = null;
     };
@@ -1093,6 +1095,7 @@ export default function JudgeSheet({
       if (document.visibilityState === 'hidden') {
         logPtr({ ev: 'visibility:hidden', d: drawing.current, a: activePointerId.current });
         resetStuckState();
+        flushPendingSave();
       } else {
         logPtr({ ev: 'visibility:visible' });
       }
@@ -1104,12 +1107,13 @@ export default function JudgeSheet({
     const onPageHide = () => {
       logPtr({ ev: 'pagehide', d: drawing.current, a: activePointerId.current });
       resetStuckState();
+      flushPendingSave();
     };
 
     // FIX: pointer capture を OS 側から強制解放されたら（iPad のジェスチャ等）即リセット
     const onLostCapture = (e: PointerEvent) => {
       logPtr({ ev: 'lostcapture', pid: e.pointerId, d: drawing.current, a: activePointerId.current });
-      if (e.pointerId === activePointerId.current) {
+      if (e.pointerId === activePointerId.current && !safeHasCapture(e.pointerId)) {
         resetStuckState();
       }
     };
@@ -1170,7 +1174,7 @@ export default function JudgeSheet({
       document.removeEventListener('pointerdown', onAnyInputStart, { capture: true } as EventListenerOptions);
       window.clearInterval(healthCheckId);
     };
-  }, []); // 依存配列空: ref 経由で最新関数を参照するため再登録不要
+  }, [flushPendingSave]);
 
   // === UI Actions ===
   // 描画中の状態をリセットしてからUI操作を実行（iPad でボタンタップ時の競合防止）
@@ -1359,11 +1363,21 @@ export default function JudgeSheet({
     });
   };
 
-  const handleApparatusChange = (a: Apparatus) => {
-    flushSave(
-      recordId, strokes.current, apparatus, athleteName, pageNumber,
-      undefined, digitalScoresRef.current, digitalAthleteNameRef.current,
-    );
+  // 採点画面を離れる前に IndexedDB の完了を待つ。失敗時はメモを画面に残す。
+  const saveBeforeNavigation = async () => {
+    try {
+      await flushSave(
+        recordId, strokes.current, apparatus, athleteName, pageNumber,
+        undefined, digitalScoresRef.current, digitalAthleteNameRef.current,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleApparatusChange = async (a: Apparatus) => {
+    if (!await saveBeforeNavigation()) return;
     if (onApparatusChange) {
       onApparatusChange(a);
     } else {
@@ -1372,21 +1386,15 @@ export default function JudgeSheet({
     }
   };
 
-  const handleBack = () => {
-    flushSave(
-      recordId, strokes.current, apparatus, athleteName, pageNumber,
-      undefined, digitalScoresRef.current, digitalAthleteNameRef.current,
-    );
+  const handleBack = async () => {
+    if (!await saveBeforeNavigation()) return;
     if (onBack) onBack();
     else if (onHome) onHome();
     else navigate('/');
   };
 
-  const handleHome = () => {
-    flushSave(
-      recordId, strokes.current, apparatus, athleteName, pageNumber,
-      undefined, digitalScoresRef.current, digitalAthleteNameRef.current,
-    );
+  const handleHome = async () => {
+    if (!await saveBeforeNavigation()) return;
     if (onHome) onHome();
     else navigate('/');
   };
@@ -1416,13 +1424,33 @@ export default function JudgeSheet({
     saveRef.current();
   };
 
+  const sheetReady = loadState?.id === recordId && !loadState.failed;
+  const loadFailed = loadState?.id === recordId && loadState.failed;
+
   return (
-    <div className="h-full flex flex-col overflow-hidden select-none bg-white dark:bg-gray-950">
+    <>
+      {!sheetReady && (
+        <div role="status" className="fixed inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-white text-gray-600 dark:bg-gray-950 dark:text-gray-300">
+          {loadFailed ? (
+            <>
+              <span>採点メモを読み込めませんでした。</span>
+              <button onClick={handleHome} className="rounded-lg bg-primary px-4 py-2 text-white">ホームに戻る</button>
+            </>
+          ) : '採点メモを読み込み中…'}
+        </div>
+      )}
+      <div inert={!sheetReady} className="h-full flex flex-col overflow-hidden select-none bg-white dark:bg-gray-950">
+      {saveErrorId === recordId && (
+        <div role="alert" className="flex items-center justify-between gap-3 bg-red-50 px-3 py-1 text-sm text-red-800 dark:bg-red-950 dark:text-red-100">
+          <span>メモを保存できません。画面を開いたまま再試行してください。</span>
+          <button onClick={() => { void flushPendingSave(); }} className="min-h-11 shrink-0 font-bold underline">再試行</button>
+        </div>
+      )}
       {/* ツールバー（タッチ44px以上・タップ高速化） */}
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div className="flex items-center gap-2 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
+      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-2 border-b border-slate-200 px-2 py-2 bg-white dark:border-slate-700 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1431,36 +1459,7 @@ export default function JudgeSheet({
              }
            }}>
         {/* ストップウォッチ（左端・大きめ） */}
-        <button
-          onClick={toggleStopwatch}
-          title={stopwatchRunning ? '停止' : '開始'}
-          aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
-          className={`shrink-0 px-4 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[110px]
-                      border transition-colors inline-flex items-center justify-center gap-2
-                      ${stopwatchRunning
-                        ? 'bg-success/10 border-success text-success'
-                        : stopwatchMs > 0
-                          ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
-                          : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100'}`}
-        >
-          {stopwatchRunning && (
-            <span className="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" aria-hidden />
-          )}
-          <span>{formatStopwatch(stopwatchMs)}</span>
-        </button>
-        <button
-          onClick={resetStopwatch}
-          disabled={stopwatchMs === 0 && !stopwatchRunning}
-          title="リセット"
-          aria-label="ストップウォッチをリセット"
-          className="shrink-0 px-2 py-1.5 rounded-lg text-base font-bold min-h-[44px] min-w-[44px]
-                     bg-white dark:bg-gray-700 text-gray-500 dark:text-gray-400
-                     border border-gray-300 dark:border-gray-600
-                     hover:bg-gray-100 dark:hover:bg-gray-600
-                     disabled:opacity-40 disabled:cursor-not-allowed"
-        >
-          ⟲
-        </button>
+        <Stopwatch key={recordId} />
         <div className="w-px h-6 bg-gray-300 shrink-0" />
 
         {/* ペン（色＋太さをポップオーバーに集約） */}
@@ -1667,7 +1666,7 @@ export default function JudgeSheet({
       {/* 2層Canvas: Static(下) + Active(上) を絶対配置で重ねる */}
       <div ref={wrapRef} className="flex-1 min-h-0 relative" style={{ touchAction: 'none' }}>
         <canvas ref={staticCanvasRef}
-          className="absolute inset-0 w-full h-full bg-white dark:bg-gray-950"
+          className="absolute inset-0 w-full h-full bg-white"
           style={{ touchAction: 'none', userSelect: 'none', pointerEvents: 'none' }} />
         <canvas ref={activeCanvasRef}
           className="absolute inset-0 w-full h-full"
@@ -1697,7 +1696,8 @@ export default function JudgeSheet({
         rank={liveRank}
         onChange={handleScoreChange}
       />
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -1710,6 +1710,10 @@ function findStrokeAtIndexed(
   for (const si of candidates) {
     if (si >= strokes.length) continue;
     const pts = strokes[si].points;
+    if (pts.length === 1 && Math.hypot(p.x - pts[0].x, p.y - pts[0].y) < threshold) {
+      best = Math.max(best, si);
+      continue;
+    }
     for (let i = 0; i < pts.length - 1; i++) {
       const a = pts[i], b = pts[i + 1];
       const dx = b.x - a.x, dy = b.y - a.y, lenSq = dx * dx + dy * dy;

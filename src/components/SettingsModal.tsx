@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { loadJudgeSettings, saveJudgeSettings } from '../utils/settings';
 import type { JudgeSettings } from '../utils/settings';
+import { chooseAppearance, readAppearance } from '../utils/appearance';
 
 interface Props {
   onClose: () => void;
@@ -8,6 +9,7 @@ interface Props {
 
 export default function SettingsModal({ onClose }: Props) {
   const [settings, setSettings] = useState<JudgeSettings>(() => loadJudgeSettings());
+  const [appearance, setAppearance] = useState(readAppearance);
 
   const update = (patch: Partial<JudgeSettings>) => {
     setSettings(prev => saveJudgeSettings({ ...prev, ...patch }));
@@ -19,7 +21,10 @@ export default function SettingsModal({ onClose }: Props) {
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-xl w-full max-w-md"
+        role="dialog"
+        aria-modal="true"
+        aria-label="設定"
+        className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-xl w-full max-w-md max-h-full overflow-y-auto overscroll-contain"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
@@ -34,6 +39,18 @@ export default function SettingsModal({ onClose }: Props) {
         </div>
 
         <div className="space-y-6">
+          <fieldset>
+            <legend className="mb-2 text-sm font-bold text-gray-700 dark:text-gray-200">画面の配色</legend>
+            <div className="flex gap-2">
+              {(['white', 'system'] as const).map(value => (
+                <button type="button" key={value} aria-pressed={appearance === value}
+                  onClick={() => { chooseAppearance(value); setAppearance(value); }}
+                  className="min-h-11 flex-1 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 aria-pressed:border-teal-700 aria-pressed:bg-teal-50 aria-pressed:text-teal-800 dark:border-slate-600 dark:text-gray-200 dark:aria-pressed:bg-teal-900 dark:aria-pressed:text-teal-100">
+                  {value === 'white' ? '白' : '端末に合わせる'}
+                </button>
+              ))}
+            </div>
+          </fieldset>
           <label className="block">
             <div className="flex items-center justify-between mb-2">
               <span className="text-sm font-bold text-gray-700 dark:text-gray-200">文字の太さ</span>
@@ -57,6 +74,7 @@ export default function SettingsModal({ onClose }: Props) {
             </div>
             <button
               onClick={() => update({ autoHorizontalLine: !settings.autoHorizontalLine })}
+              aria-label="横線を最初から入れる"
               className={`w-16 h-9 rounded-full p-1 transition-colors shrink-0 ${
                 settings.autoHorizontalLine ? 'bg-accent' : 'bg-gray-300 dark:bg-gray-600'
               }`}
@@ -122,6 +140,7 @@ export default function SettingsModal({ onClose }: Props) {
                   key={n}
                   onClick={() => update({ fxDefaultHorizontalLines: n })}
                   disabled={!settings.autoHorizontalLine}
+                  aria-pressed={settings.fxDefaultHorizontalLines === n}
                   className={`flex-1 py-2.5 min-h-[44px] rounded-lg text-sm font-bold transition-colors ${
                     settings.fxDefaultHorizontalLines === n
                       ? 'bg-accent text-white'

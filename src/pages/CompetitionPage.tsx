@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { flushSync } from 'react-dom';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord, Rotation } from '../db/database';
@@ -9,19 +8,15 @@ import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
 import RankingModal from '../components/RankingModal';
 import AddRotationModal from '../components/AddRotationModal';
 import EditRotationModal from '../components/EditRotationModal';
-import { calcFinal, getEFinal, formatScore, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { rankBy } from '../hooks/useSessionScores';
+import { hasMemoContent } from '../utils/memoContent';
+import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { useSheetPageAction } from '../hooks/useSheetPageAction';
 
 // サムネイル描画用定数（内部解像度。表示は列幅にフィット）
 const THUMB_W = 420;
 const THUMB_H = 252;
-interface DeletedPageSnapshot {
-  page: number;
-  records: MemoRecord[];
-  shiftedRecords: MemoRecord[];
-  totalPages: number;
-}
-
 function drawThumbnail(
   canvas: HTMLCanvasElement,
   rec: MemoRecord | undefined,
@@ -73,7 +68,7 @@ function drawThumbnail(
   c.strokeRect(0, 0, THUMB_W, THUMB_H);
 
   // 未記入の場合は半透明オーバーレイ + ラベル
-  if (!rec || rec.strokes.length === 0) {
+  if (!hasMemoContent(rec)) {
     c.fillStyle = '#ffffffcc';
     c.fillRect(0, 0, THUMB_W, THUMB_H);
     c.fillStyle = '#999';
@@ -105,6 +100,7 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
   const ds = rec?.digitalScores;
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
+  const bonus = getBonusValue(ds, apparatus);
   const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
   const labelStr = (rec?.digitalAthleteName || '').trim();
 
@@ -140,9 +136,9 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
               ? (isActive ? 'text-accent' : 'text-gray-700 dark:text-gray-200')
               : 'text-gray-400'
           }`}>
-          {labelStr || '未記入'}
+          {labelStr || '選手名未入力'}
         </button>
-        {rec && rec.strokes.length > 0 && (
+        {hasMemoContent(rec) && (
           <span className="text-success text-[11px] font-bold shrink-0">済</span>
         )}
         <button onClick={onDelete}
@@ -156,7 +152,7 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
           <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.d, 1) || '-'}</span></span>
           <span>E <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(eFinalVal, decimals) || '-'}</span></span>
           <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.nd ?? 0, 1)}</span></span>
-          {ds.bonus && <span className="text-success font-bold">{formatBonus(ds.bonusValue ?? 0.1)}</span>}
+          {bonus > 0 && <span className="text-success font-bold">{formatBonus(bonus)}</span>}
           <span className="ml-auto text-primary dark:text-accent font-bold text-sm">{formatScore(finalVal, FINAL_SCORE_DECIMALS) || '-'}</span>
         </div>
       )}
@@ -175,16 +171,16 @@ export default function CompetitionPage() {
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [rotations, setRotations] = useState<Rotation[]>([]);
   const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
-  const [deletedPage, setDeletedPage] = useState<DeletedPageSnapshot | null>(null);
+  const [deletedPage, setDeletedPage] = useState<PageRemoval | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [showAddRotation, setShowAddRotation] = useState(false);
   const [editingRotation, setEditingRotation] = useState<Rotation | null>(null);
   const [pageListSort, setPageListSort] = useState<'order' | 'rank'>('order');
   const [rankKey, setRankKey] = useState<'final' | 'd' | 'eFinal' | 'nd'>('final');
   const [pageListQuery, setPageListQuery] = useState('');
-  const [digitalNameDraft, setDigitalNameDraft] = useState('');
-  const [isDeleting, setIsDeleting] = useState(false);
-  const digitalNameSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
+  const [sheetRevision, setSheetRevision] = useState(0);
+  const { sheetRef, busy, run } = useSheetPageAction();
 
   useEffect(() => {
     if (!sessionId) return;
@@ -192,7 +188,6 @@ export default function CompetitionPage() {
     (async () => {
       const s = await db.sessions.get(sessionId);
       if (cancelled) return;
-      if (s) setSession(s);
       const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
       if (cancelled) return;
       recs.sort((a, b) => a.pageNumber - b.pageNumber);
@@ -201,6 +196,7 @@ export default function CompetitionPage() {
       if (cancelled) return;
       rots.sort((a, b) => a.order - b.order);
       setRotations(rots);
+      if (s) setSession(s);
       const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
       const total = Math.max(1, maxPage);
       setTotalPages(total);
@@ -241,178 +237,84 @@ export default function CompetitionPage() {
     return pageAthleteName(page).toLowerCase().includes(pageListQueryNorm);
   }, [pageAthleteName, pageListQueryNorm]);
 
-  const openPageList = async () => {
-    if (!sessionId) return;
-    const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
-    recs.sort((a, b) => a.pageNumber - b.pageNumber);
-    setPageRecords(recs);
-    const rots = await db.rotations.where('sessionId').equals(sessionId).toArray();
-    rots.sort((a, b) => a.order - b.order);
-    setRotations(rots);
-    const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
-    setTotalPages(Math.max(totalPages, maxPage));
+  const applyPages = ({ records, rotations }: Awaited<ReturnType<typeof readSessionPages>>) => {
+    setPageRecords(records);
+    setRotations(rotations);
+    setNameEdits({});
+    return records;
+  };
+
+  const refreshRecords = async () => {
+    if (!sessionId) return [];
+    return applyPages(await db.transaction('r', db.memoRecords, db.rotations, () => readSessionPages(sessionId)));
+  };
+
+  const openPageList = () => run(async () => {
+    const records = await refreshRecords();
+    setTotalPages(prev => Math.max(prev, records.at(-1)?.pageNumber ?? 1));
     setPageListQuery('');
     setShowPageList(true);
-  };
+  });
 
-  const handleRotationCreated = async (firstPage: number) => {
-    if (!sessionId) return;
+  const openAddRotation = () => run(async () => {
+    const records = await refreshRecords();
+    setTotalPages(prev => Math.max(prev, records.at(-1)?.pageNumber ?? 1));
+    setShowPageList(false);
+    setShowAddRotation(true);
+  });
+
+  const showUpdatedRotation = (firstPage: number) => run(async () => {
+    const records = await refreshRecords();
+    const count = records.at(-1)?.pageNumber ?? 1;
+    setTotalPages(count);
+    setCurrentPage(Math.min(firstPage, count));
+    setSheetRevision(v => v + 1);
+    setDeletedPage(null);
     setShowAddRotation(false);
-    // 再読込
-    const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
-    recs.sort((a, b) => a.pageNumber - b.pageNumber);
-    setPageRecords(recs);
-    const rots = await db.rotations.where('sessionId').equals(sessionId).toArray();
-    rots.sort((a, b) => a.order - b.order);
-    setRotations(rots);
-    const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
-    setTotalPages(Math.max(1, maxPage));
-    setCurrentPage(firstPage);
-    // 1枚目の選手名を即時反映（currentPage が変わらないケースで useEffect が
-    // 再発火しないため、ここで明示的に同期する）
-    const firstRec = recs.find(r => r.pageNumber === firstPage);
-    setDigitalNameDraft(firstRec?.digitalAthleteName ?? '');
-  };
-
-  const cancelAddRotation = () => {
-    setShowAddRotation(false);
-  };
-
-  const handleRotationEdited = async (info: { newStart: number }) => {
-    if (!sessionId) return;
     setEditingRotation(null);
-    // ローテーション編集中はJudgeSheetの自動保存を抑止する
-    // (recordId 変化時の flushSave が古いストロークを別ページに書き戻すバグの回避)
-    flushSync(() => setIsDeleting(true));
-
-    const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
-    recs.sort((a, b) => a.pageNumber - b.pageNumber);
-    const rots = await db.rotations.where('sessionId').equals(sessionId).toArray();
-    rots.sort((a, b) => a.order - b.order);
-    const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
-    const nextTotal = Math.max(1, maxPage);
-
-    // 編集ローテ全体（ページ番号含む）が再構成されたため、currentPage は
-    // 新しい先頭ページに寄せる。範囲外のページに居た可能性もあるが
-    // ユーザーが直近で編集したローテに着地させるのが分かりやすい。
-    const nextCurrent = Math.max(1, Math.min(info.newStart, nextTotal));
-
-    setPageRecords(recs);
-    setRotations(rots);
-    setTotalPages(nextTotal);
-    flushSync(() => setCurrentPage(nextCurrent));
-    const cur = recs.find(r => r.pageNumber === nextCurrent);
-    setDigitalNameDraft(cur?.digitalAthleteName ?? '');
-    queueMicrotask(() => setIsDeleting(false));
-  };
+  });
 
   const jumpToPage = (page: number) => {
     setCurrentPage(page);
     setShowPageList(false);
   };
 
-  const deletePage = async (page: number) => {
-    if (!sessionId) return;
-    if (totalPages <= 1) return;
-    const ok = window.confirm(`このページのメモも含めて削除しますか？`);
-    if (!ok) return;
-
-    const targetRecords = await db.memoRecords
-      .where('id').equals(`comp:${sessionId}:${page}`)
-      .toArray();
-    const shiftedRecords = await db.memoRecords
-      .where('sessionId').equals(sessionId)
-      .filter(r => r.pageNumber > page)
-      .toArray();
-    setDeletedPage({
-      page,
-      records: targetRecords,
-      shiftedRecords,
-      totalPages,
+  const deletePage = (page: number) => {
+    if (!sessionId || totalPages <= 1 || !window.confirm('このページのメモも含めて削除しますか？')) return;
+    return run(async () => {
+      const result = await removeMemoPage({ sessionId }, page);
+      applyPages(result);
+      setDeletedPage(result.removal);
+      setTotalPages(totalPages - 1);
+      setCurrentPage(prev => prev > page ? prev - 1 : Math.min(prev, totalPages - 1));
+      setSheetRevision(v => v + 1);
     });
-
-    // 削除/リナンバリング中はJudgeSheetの自動保存を抑止する。
-    // (recordId 変化時の flushSave が古いストロークを別ページに書き戻すバグの回避)
-    flushSync(() => setIsDeleting(true));
-
-    if (page <= currentPage) {
-      const interimPage = page < totalPages ? page + 1 : page - 1;
-      flushSync(() => setCurrentPage(interimPage));
-    }
-
-    await db.transaction('rw', db.memoRecords, async () => {
-      await db.memoRecords.where('id').equals(`comp:${sessionId}:${page}`).delete();
-      for (const rec of shiftedRecords) {
-        const newPage = rec.pageNumber - 1;
-        await db.memoRecords.delete(rec.id);
-        await db.memoRecords.put({
-          ...rec,
-          id: `comp:${sessionId}:${newPage}`,
-          pageNumber: newPage,
-          updatedAt: new Date(),
-        });
-      }
-    });
-
-    const nextTotal = Math.max(1, totalPages - 1);
-    const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
-    recs.sort((a, b) => a.pageNumber - b.pageNumber);
-    setPageRecords(recs);
-    setTotalPages(nextTotal);
-    flushSync(() => {
-      setCurrentPage(prev => Math.min(currentPage >= page ? Math.max(1, currentPage - 1) : prev, nextTotal));
-    });
-    // 全state更新が反映されJudgeSheetのrecordIdが新値で安定した後に抑止解除
-    queueMicrotask(() => setIsDeleting(false));
   };
 
-  const undoDeletePage = async () => {
+  const undoDeletePage = () => {
     if (!sessionId || !deletedPage) return;
-    await db.transaction('rw', db.memoRecords, async () => {
-      const shiftedDesc = [...deletedPage.shiftedRecords].sort((a, b) => b.pageNumber - a.pageNumber);
-      for (const original of shiftedDesc) {
-        const currentPageNo = original.pageNumber - 1;
-        const currentId = `comp:${sessionId}:${currentPageNo}`;
-        await db.memoRecords.delete(currentId);
-        await db.memoRecords.put(original);
-      }
-      for (const rec of deletedPage.records) {
-        await db.memoRecords.put(rec);
-      }
+    return run(async () => {
+      applyPages(await restoreMemoPage({ sessionId }, deletedPage));
+      setTotalPages(prev => prev + 1);
+      setCurrentPage(deletedPage.page);
+      setDeletedPage(null);
+      setSheetRevision(v => v + 1);
     });
-    const recs = await db.memoRecords.where('sessionId').equals(sessionId).toArray();
-    recs.sort((a, b) => a.pageNumber - b.pageNumber);
-    setPageRecords(recs);
-    setTotalPages(deletedPage.totalPages);
-    setCurrentPage(deletedPage.page);
-    setDeletedPage(null);
   };
 
-  // 現在ページの digitalAthleteName を DB から読み込む（ページ切替時に同期）
-  useEffect(() => {
-    if (!sessionId) return;
-    let cancelled = false;
-    const id = `comp:${sessionId}:${currentPage}`;
-    db.memoRecords.get(id).then(rec => {
-      if (cancelled) return;
-      setDigitalNameDraft(rec?.digitalAthleteName ?? '');
-    });
-    return () => { cancelled = true; };
-  }, [sessionId, currentPage]);
-
-  if (!session || !session.apparatus || !sessionId) return null;
+  if (!session?.apparatus || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `comp:${sessionId}:${currentPage}`;
 
-  const goPrev = () => { if (currentPage > 1) setCurrentPage(p => p - 1); };
-  const goNext = () => { if (currentPage < totalPages) setCurrentPage(p => p + 1); };
-  const addPage = () => {
+  const goPrev = () => run(() => setCurrentPage(p => Math.max(1, p - 1)));
+  const goNext = () => run(() => setCurrentPage(p => Math.min(totalPages, p + 1)));
+  const addPage = () => run(() => {
     const newPage = totalPages + 1;
     setTotalPages(newPage);
     setCurrentPage(newPage);
-    setDigitalNameDraft('');
+    setDeletedPage(null);
     setShowPageList(false);
-  };
+  });
 
   // ページ → ローテーション解決（rotationId直接 / 無ければ startPage 範囲でフォールバック）
   const resolveRotation = (record: MemoRecord | undefined, pageNo: number): Rotation | undefined => {
@@ -430,30 +332,7 @@ export default function CompetitionPage() {
   const currentRotation = resolveRotation(currentRecord, currentPage);
   const currentTeamName = currentRotation?.teamName;
 
-  const onDigitalNameChange = (v: string) => {
-    setDigitalNameDraft(v);
-    if (digitalNameSaveTimer.current) clearTimeout(digitalNameSaveTimer.current);
-    digitalNameSaveTimer.current = setTimeout(() => {
-      // update-or-insert: 既存があれば update、なければ stub を put
-      db.transaction('rw', db.memoRecords, async () => {
-        const existing = await db.memoRecords.get(recordId);
-        if (existing) {
-          await db.memoRecords.update(recordId, { digitalAthleteName: v, updatedAt: new Date() });
-        } else {
-          await db.memoRecords.put({
-            id: recordId,
-            sessionId,
-            athleteName: '',
-            apparatus: session!.apparatus!,
-            pageNumber: currentPage,
-            strokes: [],
-            digitalAthleteName: v,
-            updatedAt: new Date(),
-          });
-        }
-      });
-    }, 800);
-  };
+  const digitalNameDraft = nameEdits[currentPage] ?? currentRecord?.digitalAthleteName ?? '';
 
   // Canvas ヘッダーに重ねる「選手名」直接入力欄 + 団体名バッジ
   // 「FX ゆか」ラベル(おおよそ x=10 + 80px)の右側に配置するため左パディングを取る
@@ -461,7 +340,7 @@ export default function CompetitionPage() {
     <div className="flex items-center gap-2 pl-32 pr-3 h-full">
       {currentTeamName && (
         <span
-          className="px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
+          className="max-w-[38%] truncate px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
                      bg-white/90 dark:bg-gray-800/80 text-gray-700 dark:text-gray-200
                      text-xs font-bold whitespace-nowrap min-h-[28px] flex items-center"
         >
@@ -470,10 +349,14 @@ export default function CompetitionPage() {
       )}
       <input
         type="text"
+        aria-label="選手名"
         value={digitalNameDraft}
-        onChange={e => onDigitalNameChange(e.target.value)}
+        onChange={e => {
+          const name = e.target.value;
+          setNameEdits(prev => ({ ...prev, [currentPage]: name }));
+        }}
         placeholder="選手名"
-        className="px-2 py-1 text-base font-bold rounded bg-white/90 dark:bg-gray-800/80 border border-gray-300 dark:border-gray-600 dark:text-gray-100 min-h-[36px] w-56 focus:outline-none focus:border-accent"
+        className="px-2 py-1 text-base font-bold rounded bg-white/90 dark:bg-gray-800/80 border border-gray-300 dark:border-gray-600 dark:text-gray-100 min-h-[36px] min-w-0 w-56 focus:outline-none focus:border-accent"
       />
     </div>
   );
@@ -481,7 +364,7 @@ export default function CompetitionPage() {
   const pageNav = (
     <>
       <div className="w-px h-4 bg-gray-300" />
-      <button onClick={() => setShowRanking(true)}
+      <button onClick={() => run(() => setShowRanking(true))}
         title="ランキングを表示"
         className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
@@ -512,35 +395,40 @@ export default function CompetitionPage() {
                    border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600 whitespace-nowrap">
         + 次の選手
       </button>
-      <button onClick={() => setShowAddRotation(true)}
+      <button onClick={openAddRotation}
         className="px-3 py-1.5 rounded-lg text-sm bg-accent text-white font-bold min-h-[40px] hover:bg-accent/90 whitespace-nowrap">
         + ローテ追加
       </button>
     </>
   );
 
+  const sheetCovered = showPageList || showAddRotation || editingRotation !== null || showRanking;
+
   return (
-    <div className="relative h-full">
-      <JudgeSheet
-        key={recordId}
-        apparatus={session.apparatus}
-        judgeMode={session.judgeMode}
-        eJudgeCount={session.eJudgeCount}
-        recordId={recordId}
-        sessionId={sessionId}
-        sessionName={session.name}
-        mode="competition"
-        athleteName=""
-        pageNumber={currentPage}
-        showApparatusTabs={false}
-        toolbarExtra={pageNav}
-        onBack={() => { openPageList(); }}
-        onHome={() => navigate('/')}
-        digitalAthleteName={digitalNameDraft}
-        headerOverlay={headerOverlay}
-        suppressSave={isDeleting}
-        rotationId={currentRotation?.id}
-      />
+    <div className="relative h-full" inert={busy}>
+      <div className="h-full" inert={sheetCovered}>
+        <JudgeSheet
+          key={`${recordId}:${sheetRevision}`}
+          ref={sheetRef}
+          apparatus={session.apparatus}
+          judgeMode={session.judgeMode}
+          eJudgeCount={session.eJudgeCount}
+          recordId={recordId}
+          sessionId={sessionId}
+          sessionName={session.name}
+          mode="competition"
+          athleteName=""
+          pageNumber={currentPage}
+          showApparatusTabs={false}
+          toolbarExtra={pageNav}
+          onBack={openPageList}
+          onHome={() => navigate('/')}
+          digitalAthleteName={digitalNameDraft}
+          headerOverlay={headerOverlay}
+          suppressSave={sheetCovered}
+          rotationId={currentRotation?.id}
+        />
+      </div>
 
       {showRanking && (
         <RankingModal
@@ -560,8 +448,8 @@ export default function CompetitionPage() {
         <AddRotationModal
           session={session}
           startAfterPage={totalPages === 1 && pageRecords.length === 0 ? 0 : totalPages}
-          onClose={cancelAddRotation}
-          onCreated={handleRotationCreated}
+          onClose={() => setShowAddRotation(false)}
+          onCreated={showUpdatedRotation}
         />
       )}
 
@@ -570,7 +458,7 @@ export default function CompetitionPage() {
           session={session}
           rotation={editingRotation}
           onClose={() => setEditingRotation(null)}
-          onSaved={handleRotationEdited}
+          onSaved={({ newStart }) => showUpdatedRotation(newStart)}
         />
       )}
 
@@ -584,7 +472,7 @@ export default function CompetitionPage() {
           <div className="relative m-auto w-[95vw] max-w-[1200px] max-h-full bg-white dark:bg-gray-800
                           rounded-xl shadow-2xl flex flex-col overflow-hidden">
             <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between shrink-0 flex-wrap gap-2">
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <h3 className="font-bold text-gray-700 dark:text-gray-300">
                   選手一覧 — {session.apparatus}
                 </h3>
@@ -625,7 +513,7 @@ export default function CompetitionPage() {
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <div className="relative">
                   <input
                     value={pageListQuery}
@@ -650,7 +538,7 @@ export default function CompetitionPage() {
                              border border-gray-300 dark:border-gray-600 whitespace-nowrap">
                   + 次の選手
                 </button>
-                <button onClick={() => { setShowPageList(false); setShowAddRotation(true); }}
+                <button onClick={openAddRotation}
                   className="px-3 py-1.5 min-h-[36px] rounded-lg bg-accent text-white font-bold text-sm whitespace-nowrap">
                   + ローテ追加
                 </button>
@@ -697,7 +585,7 @@ export default function CompetitionPage() {
                 }
                 return (
                   <div className="grid gap-3"
-                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${THUMB_W + 12}px, 1fr))` }}>
+                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
                     {ranked.map(r => (
                       <ThumbCard
                         key={r.item.page}
@@ -775,7 +663,7 @@ export default function CompetitionPage() {
                   <div key={`${g.rotation?.id ?? 'solo'}-${gi}`}>
                     <div className="flex items-center gap-2 mb-2 px-1">
                       {g.rotation?.teamName ? (
-                        <span className="px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
+                        <span className="max-w-[38%] truncate px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
                                          text-gray-700 dark:text-gray-200 text-xs font-bold">
                           {g.rotation.teamName}
                         </span>
@@ -790,7 +678,7 @@ export default function CompetitionPage() {
                       </span>
                       {g.rotation && (
                         <button
-                          onClick={() => setEditingRotation(g.rotation!)}
+                          onClick={() => run(() => setEditingRotation(g.rotation!))}
                           className="ml-auto text-xs px-2 py-1 rounded-md
                                      border border-gray-300 dark:border-gray-600
                                      text-gray-600 dark:text-gray-300
@@ -802,7 +690,7 @@ export default function CompetitionPage() {
                       )}
                     </div>
                     <div className="grid gap-3"
-                      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${THUMB_W + 12}px, 1fr))` }}>
+                      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
                       {g.visiblePages.map(page => {
                         const rec = pageRecords.find(r => r.pageNumber === page);
                         return (
