@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { DigitalScores, Apparatus } from '../types';
-import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, eFinalDecimals, decimalPlaces, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import ScoreNumpad from './ScoreNumpad';
 import type { LiveRank } from '../hooks/useSessionScores';
 
@@ -126,11 +126,8 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     </button>
   );
 
-  // E決定/決定点の表示桁数（1〜3人=2桁、4人以上=3桁）。
-  // 手動入力の E決定は入力した桁まで表示する（8.875 を 8.88 と丸めて見せない。決定点は 8.875 で計算される）
-  const decimals = typeof normalized.eFinalManual === 'number'
-    ? Math.max(eFinalDecimals(eArr), decimalPlaces(normalized.eFinalManual))
-    : eFinalDecimals(eArr);
+  // E決定の表示桁数は入力人数・手動入力に関わらず常に小数第3位まで（計算も第3位で四捨五入）
+  const decimals = E_FINAL_DECIMALS;
 
   return (
     <>
@@ -170,33 +167,33 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
             <span className={valueClass}>{formatNatural(normalized.nd ?? 0, 3)}</span>,
             bonusDisabled ? 'w-[16%]' : 'w-[12%]',
           )}
-          {/* 加点トグル（あん馬では非表示）
-              タップ本体: OFF↔ON をトグル（値は bonusValue ?? 0.1 を維持）
-              右上の ⋯: ScoreNumpad で加点値を任意に設定 */}
+          {/* 加点セル（あん馬では非表示）。左右2つのボタンに分割して誤タップを防ぐ
+              左（本体）: OFF↔ON をトグル（値は bonusValue ?? 0.1 を維持）
+              右の ⋯: ScoreNumpad で加点値を任意に設定（幅44px × セル高さ56px のタッチ領域） */}
           {!bonusDisabled && (
-            <div className={`w-[16%] h-full relative flex flex-col items-center justify-center
-                             border-r border-gray-300 dark:border-gray-700 last:border-r-0 select-none transition-colors ${
+            <div className={`w-[16%] h-full flex border-r border-gray-300 dark:border-gray-700 last:border-r-0 select-none transition-colors ${
               normalized.bonus ? 'bg-success/10' : ''
             }`}>
               <button
                 onClick={toggleBonus}
                 aria-pressed={normalized.bonus}
-                className="absolute inset-0 hover:bg-accent/5 active:bg-accent/10 transition-colors"
+                className="min-w-0 flex-1 h-full flex flex-col items-center justify-center px-1 hover:bg-accent/5 active:bg-accent/10 transition-colors"
                 style={{ touchAction: 'manipulation' }}
                 aria-label={normalized.bonus ? '加点をOFFにする' : '加点をONにする'}
-              />
-              <span className={`${labelClass} pointer-events-none relative`}>加点</span>
-              <span className={`text-base font-mono font-semibold leading-tight pointer-events-none relative ${
-                normalized.bonus
-                  ? 'text-success'
-                  : 'text-gray-300 dark:text-gray-600'
-              }`}>
-                {normalized.bonus ? formatBonus(normalized.bonusValue ?? 0.1) : 'OFF'}
-              </span>
+              >
+                <span className={labelClass}>加点</span>
+                <span className={`text-base font-mono font-semibold leading-tight ${
+                  normalized.bonus
+                    ? 'text-success'
+                    : 'text-gray-300 dark:text-gray-600'
+                }`}>
+                  {normalized.bonus ? formatBonus(normalized.bonusValue ?? 0.1) : 'OFF'}
+                </span>
+              </button>
               <button
-                onClick={(e) => { e.stopPropagation(); setEditing({ kind: 'bonus' }); }}
-                className="absolute top-0.5 right-0.5 z-10 w-6 h-6 flex items-center justify-center rounded
-                           text-[13px] leading-none text-gray-400 hover:bg-gray-200 dark:hover:bg-gray-700"
+                onClick={() => setEditing({ kind: 'bonus' })}
+                className="w-11 shrink-0 h-full flex items-center justify-center border-l border-gray-200 dark:border-gray-700
+                           text-lg leading-none text-gray-500 dark:text-gray-400 hover:bg-gray-100 active:bg-gray-200 dark:hover:bg-gray-800 dark:active:bg-gray-700 transition-colors"
                 style={{ touchAction: 'manipulation' }}
                 title="加点値を変更"
                 aria-label="加点値を変更"
@@ -237,7 +234,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
         <ScoreNumpad
           key={cellKey(editing)}
           initial={cellValue(editing)}
-          defaultIntegerDigits={editing.kind === 'final' ? 2 : 1}
+          allowTwoDigitInteger={editing.kind === 'final'}
           label={cellLabel(editing)}
           min={cellRange(editing).min}
           max={cellRange(editing).max}

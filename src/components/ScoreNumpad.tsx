@@ -4,22 +4,25 @@ import type { KeyboardEvent } from 'react';
 interface Props {
   initial: number | undefined;
   label: string;
-  defaultIntegerDigits?: 1 | 2;
+  // 整数部2桁（10点台）を入力できるか。決定点のみ true。
+  // true のとき先頭「1」は次のキーを待つ（「.」で 1.x、数字で 1x.）
+  allowTwoDigitInteger?: boolean;
   min?: number;            // 範囲下限（含む）。デフォルト 0
   max?: number;            // 範囲上限（含む）
   onChange: (value: number | undefined) => void;  // 押すたびに値を通知（自動保存）
   onClose: () => void;
 }
 
-const keys = ['7', '8', '9', '⌫', '4', '5', '6', 'クリア', '1', '2', '3', '10.0', '0', '閉じる'];
+// 最下段は「0」（2マス）・「.」・「閉じる」
+const keys = ['7', '8', '9', '⌫', '4', '5', '6', 'クリア', '1', '2', '3', '10.0', '0', '.', '閉じる'];
 
-// 入力中の文字列を正規化する。
-// - 小数点なしで整数部が指定桁に達したら自動で小数点を付ける（"8" → "8."）
-// - 先頭が 0 の整数部はあり得ないので即 "0." にする（ND 0.3 / 加点 0.1 などを 2桁モードでも入力可能に）
-// - 2桁モードで先頭が 2〜9 なら 1桁確定（体操の得点で整数部 20 以上は無いため。9.5 を "95." にしない）
-function normalize(text: string, integerDigits: number): string {
+// 入力中の文字列を正規化する（小数点を自動で付ける）。
+// - 通常（D / ND / 加点 / E）: 整数部は1桁なので、最初の数字の直後に小数点を付ける（"8" → "8."、"1" → "1."）
+// - 整数部2桁可（決定点）: 先頭 0・2〜9 は即 "X."（得点に 20 点台は無いので 9.5 を "95." にしない）。
+//   先頭 1 だけは 1点台・10点台のどちらもあり得るので次のキーを待つ（"1" のまま → 「.」で "1."、数字で "1X."）
+function normalize(text: string, allowTwoDigitInteger: boolean): string {
   if (text === '' || text.includes('.')) return text;
-  if (text.length >= integerDigits || text[0] === '0' || (integerDigits === 2 && text[0] !== '1')) return text + '.';
+  if (!allowTwoDigitInteger || text[0] !== '1' || text.length >= 2) return text + '.';
   return text;
 }
 
@@ -32,16 +35,12 @@ function initialText(initial: number | undefined): string {
 
 // 数字テンキー: タップごとに親へ値を反映（保存）。OKボタンは無く、閉じる / 背景タップ / Esc / Enter で終了。
 // 既存値がある状態で最初に数字を押すと、追記ではなく置き換えになる（8.5 → 「3」で 8.53 にしない）。
-export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, min = 0, max, onChange, onClose }: Props) {
+export default function ScoreNumpad({ initial, label, allowTwoDigitInteger = false, min = 0, max, onChange, onClose }: Props) {
   const [text, setText] = useState(() => initialText(initial));
-  // 既存値を表示したまま未編集か。true の間に数字を押すと置き換え
+  // 既存値を表示したまま未編集か。true の間に数字・小数点を押すと置き換え
   const [pristine, setPristine] = useState(initial !== undefined);
-  // 整数部の桁数。上限ありのセル（E: 0〜10）は常に1桁（10 は「10.0」キー）。
-  // 既存値から推定はしない（9.5 の決定点を開いて 13.9 を打つと 1.39 になるため）。整数部2桁の既存値のみ2桁
-  const [integerDigits, setIntegerDigits] = useState<1 | 2>(() =>
-    max === undefined && initial !== undefined && Math.trunc(initial) >= 10 ? 2 : defaultIntegerDigits);
-  // ユーザーが整数部の桁数を明示的に切り替えたか（未操作なら空にした時点で既定値へ戻す）
-  const [digitsTouched, setDigitsTouched] = useState(false);
+  // 上限ありのセル（E: 0〜10）は整数部1桁（10 は「10.0」キー）
+  const twoDigit = allowTwoDigitInteger && max === undefined;
   const [error, setError] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
@@ -66,10 +65,8 @@ export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, 
   }, []);
 
   // 範囲外になる入力は受け付けない（表示と保存値を常に一致させる）
-  const edit = (raw: string, digits: 1 | 2 = integerDigits) => {
-    let nextDigits = digits;
-    if (raw === '' && !digitsTouched) nextDigits = defaultIntegerDigits;
-    const next = normalize(raw, nextDigits);
+  const edit = (raw: string) => {
+    const next = normalize(raw, twoDigit);
     const value = next === '' ? undefined : Number(next);
     if (value !== undefined && (!Number.isFinite(value) || value < min || (max !== undefined && value > max))) {
       setError(max === undefined ? `${min} 以上で入力してください` : `${min}〜${max} の範囲で入力してください`);
@@ -77,15 +74,13 @@ export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, 
     }
     setError('');
     setPristine(false);
-    setIntegerDigits(nextDigits);
     setText(next);
     onChange(value);
   };
 
   const press = (key: string) => {
-    // 未編集の既存値は、数字・小数点・10.0 で置き換える（桁数も未操作なら既定値から）
+    // 未編集の既存値は、数字・小数点・10.0 で置き換える
     const base = pristine ? '' : text;
-    const digits = pristine && !digitsTouched ? defaultIntegerDigits : integerDigits;
     switch (key) {
       case '閉じる':
         onClose();
@@ -93,27 +88,24 @@ export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, 
       case 'クリア':
         edit('');
         break;
-      case '⌫':
-        // "8." のように自動挿入した小数点は直前の整数桁とまとめて消す
-        edit(text.endsWith('.') ? text.slice(0, -2) : text.slice(0, -1));
+      case '⌫': {
+        // 末尾の小数点を消したとき、それが自動挿入されたもの（"8." / "13."）なら直前の整数桁もまとめて消す。
+        // 決定点で自分で打った "1." は "1" に戻す（再び次のキー待ち）
+        let t = text.slice(0, -1);
+        if (text.endsWith('.') && normalize(t, twoDigit) !== t) t = t.slice(0, -1);
+        edit(t);
         break;
+      }
       case '.':
-        if (!base.includes('.')) edit((base || '0') + '.', digits);
+        if (!base.includes('.')) edit((base || '0') + '.');
         break;
       case '10.0':
-        edit(key, digits);
+        edit(key);
         break;
       default:
-        if (!base.includes('.')) edit(base + key, digits);
-        else if (base.length - base.indexOf('.') <= 3) edit(base + key, digits);
+        if (!base.includes('.')) edit(base + key);
+        else if (base.length - base.indexOf('.') <= 3) edit(base + key);
     }
-  };
-
-  const toggleDigits = (n: 1 | 2) => {
-    setDigitsTouched(true);
-    // 整数1桁だけ入力済み（"9" / "9."）なら新しい桁数で解釈し直す
-    if (/^\d\.?$/.test(text)) edit(text[0], n);
-    else setIntegerDigits(n);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDialogElement>) => {
@@ -150,29 +142,18 @@ export default function ScoreNumpad({ initial, label, defaultIntegerDigits = 1, 
         <span className="text-xs text-slate-600 dark:text-slate-300">
           {max !== undefined ? `${min}〜${max}` : ''}
           {pristine && text !== '' && <span className="block">入力で置き換え</span>}
+          {twoDigit && !pristine && text === '1' && <span className="block">「.」で1点台 / 数字で10点台</span>}
         </span>
         <output aria-label="入力値" className={`font-mono text-3xl tabular-nums ${pristine ? 'text-slate-400 dark:text-slate-500' : ''}`}>{text || '―'}</output>
       </div>
-      {max === undefined && (
-        <div className="mb-3 flex items-center gap-1 text-sm" role="group" aria-label="整数部の桁数">
-          <span className="mr-auto text-slate-600 dark:text-slate-300">整数部</span>
-          {([1, 2] as const).map(n => (
-            <button key={n} aria-pressed={integerDigits === n}
-              onClick={() => toggleDigits(n)}
-              className="min-h-11 rounded-lg border border-slate-300 px-3 aria-pressed:border-teal-700 aria-pressed:bg-teal-700 aria-pressed:text-white">
-              {n}桁
-            </button>
-          ))}
-        </div>
-      )}
       {error && <div role="alert" className="mb-2 text-xs text-danger">{error}</div>}
       <div className="grid grid-cols-4 gap-2">
         {keys.map(key => (
           <button
             key={key}
-            aria-label={key === '⌫' ? '1文字削除' : undefined}
+            aria-label={key === '⌫' ? '1文字削除' : key === '.' ? '小数点' : undefined}
             onClick={() => press(key)}
-            className={`score-pad-key ${key === '0' ? 'col-span-3' : ''} ${key === '閉じる' ? 'score-pad-done' : ''}`}
+            className={`score-pad-key ${key === '0' ? 'col-span-2' : ''} ${key === '.' ? 'text-2xl' : ''} ${key === '閉じる' ? 'score-pad-done' : ''}`}
           >{key}</button>
         ))}
       </div>

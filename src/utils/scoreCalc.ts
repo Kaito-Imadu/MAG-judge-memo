@@ -2,8 +2,9 @@ import type { DigitalScores, Apparatus } from '../types';
 
 // E審判数ごとのE決定算出ルール
 // 入力済みの E 点の件数で判定する（設定人数ではない）
-// 1〜3件: 全員平均（小数第2位で四捨五入）
-// 4〜6件: 高低カット平均（最高1・最低1を除外して残りを平均、小数第3位で四捨五入）
+// 1〜3件: 全員平均
+// 4〜6件: 高低カット平均（最高1・最低1を除外して残りを平均）
+// 件数に関わらず小数第3位までで四捨五入する（eFinalDecimals）
 // それ以上は将来拡張用に7-10人=2/2カット相当の規則も入れておく
 export function calcEFinal(eScores: (number | undefined)[]): number | undefined {
   const valid = eScores.filter((v): v is number => typeof v === 'number');
@@ -23,10 +24,12 @@ export function calcEFinal(eScores: (number | undefined)[]): number | undefined 
   return roundN(avg(trimmed), eFinalDecimals(eScores));
 }
 
-// E決定の表示桁数。1〜3人=2桁、4人以上=3桁。
-export function eFinalDecimals(eScores: (number | undefined)[]): number {
-  const n = eScores.filter(v => typeof v === 'number').length;
-  return n <= 3 ? 2 : 3;
+// E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで。
+// 引数は互換のため残している（呼び出し側は件数を渡すが結果は変わらない）
+export const E_FINAL_DECIMALS = 3;
+export function eFinalDecimals(eScores?: (number | undefined)[]): number {
+  void eScores;
+  return E_FINAL_DECIMALS;
 }
 
 // あん馬は加点 を扱わない種目
