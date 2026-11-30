@@ -269,7 +269,7 @@ function Stopwatch() {
         onClick={toggleStopwatch}
         title={stopwatchRunning ? '停止' : '開始'}
         aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
-        className={`shrink-0 px-4 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[110px]
+        className={`shrink-0 px-3 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[92px]
                     border transition-colors inline-flex items-center justify-center gap-2
                     ${stopwatchRunning
                       ? 'bg-success/10 border-success text-success'
@@ -354,6 +354,10 @@ export default function JudgeSheet({
   const sizeRef = useRef({ w: 0, h: 0 });
   const prevRecordId = useRef<string>('');
   const loadedRecordId = useRef<string | null>(null);
+  // 読み込み時にレコードが存在しなかったか（開いただけのページを保存しないための判定）
+  const loadedMissing = useRef(false);
+  // 自動で入れた既定の横線（JSON）。これと同じなら利用者の編集とはみなさない
+  const defaultLinesJson = useRef('[]');
   const lastWrite = useRef<Promise<void> | null>(null);
   const failedWriteId = useRef<string | null>(null);
   const [saveErrorId, setSaveErrorId] = useState<string | null>(null);
@@ -447,6 +451,13 @@ export default function JudgeSheet({
     const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
+    // 開いただけで何も書いていない新規ページは保存しない（空レコードを増やさない）
+    const untouchedLines = linesToSave.length === 0 || JSON.stringify(linesToSave) === defaultLinesJson.current;
+    if (loadedMissing.current && data.length === 0 && !hasAnyScore(scoresToSave) &&
+        !saveDigitalAthleteName?.trim() && untouchedLines) {
+      return lastWrite.current ?? Promise.resolve();
+    }
+    loadedMissing.current = false;
     const write = db.memoRecords.put({
       id,
       sessionId,
@@ -671,6 +682,8 @@ export default function JudgeSheet({
     db.memoRecords.get(recordId).then((saved) => {
       if (cancelled) return;
       loadedRecordId.current = recordId;
+      loadedMissing.current = !saved;
+      defaultLinesJson.current = '[]';
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
@@ -699,6 +712,7 @@ export default function JudgeSheet({
         && settingsRef.current.autoHorizontalLine;
       if (pendingDefaultHorizontalLine.current && sizeRef.current.w > 0 && sizeRef.current.h > 0) {
         horizontalLines.current = createDefaultHorizontalLines();
+        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
         saveRef.current();
       }
@@ -752,6 +766,7 @@ export default function JudgeSheet({
       redrawStatic();
       if (pendingDefaultHorizontalLine.current) {
         horizontalLines.current = createDefaultHorizontalLines();
+        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
         redrawStatic();
         saveRef.current();
@@ -1477,7 +1492,7 @@ export default function JudgeSheet({
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-1.5 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
+      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1575,10 +1590,10 @@ export default function JudgeSheet({
         {toolbarExtra}
 
         {showApparatusTabs && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5">
             {APPARATUS_LIST.map((a) => (
               <button key={a.code} onClick={() => handleApparatusChange(a.code)}
-                className={`px-2.5 py-1 rounded text-xs font-bold min-h-[36px] ${
+                className={`px-2 py-1 rounded text-xs font-bold min-h-[44px] min-w-[44px] ${
                   apparatus === a.code ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
                 }`}>
                 {a.code}

@@ -1,6 +1,6 @@
 import type { Apparatus } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
-import { formatScore, formatBonus, FINAL_SCORE_DECIMALS } from './scoreCalc';
+import { formatScore, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from './scoreCalc';
 
 // ===== 共通定数 =====
 const CANVAS_W = 1080;
@@ -281,7 +281,7 @@ async function renderAAPage(opts: {
   sessionDate: Date;
   eJudgeCount: number;
 }): Promise<Blob> {
-  const decimals = opts.eJudgeCount <= 3 ? 2 : 3;
+  const decimals = E_FINAL_DECIMALS;
   const h = aaPageHeight(opts.pageItems.length);
   const { canvas, c } = setupCanvas(CANVAS_W, h);
 
@@ -363,7 +363,7 @@ async function renderApparatusPage(opts: {
   eJudgeCount: number;
   hasPrefix: boolean; // 大会モード=true（# 列を出す）
 }): Promise<Blob> {
-  const decimals = opts.eJudgeCount <= 3 ? 2 : 3;
+  const decimals = E_FINAL_DECIMALS;
   const h = appPageHeight(opts.pageItems.length);
   const { canvas, c } = setupCanvas(CANVAS_W, h);
 
@@ -631,7 +631,7 @@ async function renderTeamPage(opts: {
   topN: number;
   metricLabel: string;
 }): Promise<Blob> {
-  const decimals = opts.eJudgeCount <= 3 ? 2 : 3;
+  const decimals = E_FINAL_DECIMALS;
   const h = teamPageHeight(opts.pageItems.length);
   const { canvas, c } = setupCanvas(CANVAS_W, h);
 

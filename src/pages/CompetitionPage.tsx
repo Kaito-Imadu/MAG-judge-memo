@@ -8,7 +8,7 @@ import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
 import RankingModal from '../components/RankingModal';
 import AddRotationModal from '../components/AddRotationModal';
 import EditRotationModal from '../components/EditRotationModal';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
@@ -101,7 +101,7 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
-  const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
+  const decimals = E_FINAL_DECIMALS;
   const labelStr = (rec?.digitalAthleteName || '').trim();
 
   return (

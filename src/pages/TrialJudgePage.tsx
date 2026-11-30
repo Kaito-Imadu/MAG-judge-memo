@@ -8,7 +8,7 @@ import JudgeSheet from '../components/JudgeSheet';
 import RankingModal from '../components/RankingModal';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
@@ -81,7 +81,7 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActiv
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
-  const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
+  const decimals = E_FINAL_DECIMALS;
 
   return (
     <div

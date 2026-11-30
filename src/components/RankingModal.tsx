@@ -5,7 +5,7 @@ import { APPARATUS_LIST } from '../constants/apparatus';
 import { useSessionScores, rankBy, computeTeamScores } from '../hooks/useSessionScores';
 import type { ScoredEntry, TeamMetric } from '../hooks/useSessionScores';
 import type { TeamScoring } from '../db/database';
-import { formatScore, formatBonus, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { formatScore, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from '../utils/scoreCalc';
 import {
   exportAARanking,
   exportApparatusRanking,
@@ -49,7 +49,7 @@ const TEAM_METRIC_LABELS: Record<TeamMetric, string> = {
 export default function RankingModal({ sessionId, sessionName, sessionDate, mode, apparatus, athletes = [], eJudgeCount, teamScoring, onClose, onJumpToPage }: Props) {
   const navigate = useNavigate();
   // セッション全体の eJudgeCount に基づき、E決定/決定点の桁数を決定（1〜3=2桁、4以上=3桁）
-  const decimals = eJudgeCount <= 3 ? 2 : 3;
+  const decimals = E_FINAL_DECIMALS;
   const data = useSessionScores(sessionId);
   const [sortKey, setSortKey] = useState<SortKey>('final');
   // 試技会モード: タブ（種目別 or AA）
