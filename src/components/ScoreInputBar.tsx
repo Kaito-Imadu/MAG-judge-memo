@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { DigitalScores, Apparatus } from '../types';
-import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, eFinalDecimals, decimalPlaces, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import ScoreNumpad from './ScoreNumpad';
 import type { LiveRank } from '../hooks/useSessionScores';
 
@@ -126,8 +126,11 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     </button>
   );
 
-  // E決定/決定点の表示桁数（1〜3人=2桁、4人以上=3桁）
-  const decimals = eFinalDecimals(eArr);
+  // E決定/決定点の表示桁数（1〜3人=2桁、4人以上=3桁）。
+  // 手動入力の E決定は入力した桁まで表示する（8.875 を 8.88 と丸めて見せない。決定点は 8.875 で計算される）
+  const decimals = typeof normalized.eFinalManual === 'number'
+    ? Math.max(eFinalDecimals(eArr), decimalPlaces(normalized.eFinalManual))
+    : eFinalDecimals(eArr);
 
   return (
     <>
@@ -149,8 +152,9 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
         <div className={`flex h-14 ${showEJudges ? 'border-t border-gray-300 dark:border-gray-700' : ''}`}>
           {renderInputCell(
             { kind: 'd' },
+            // D/ND は入力値をそのまま表示（5.45 を 5.5 と丸めて見せない）
             normalized.d !== undefined
-              ? <span className={valueClass}>{formatScore(normalized.d, 1)}</span>
+              ? <span className={valueClass}>{formatNatural(normalized.d, 3)}</span>
               : <span className={placeholderClass}>―</span>,
             bonusDisabled ? 'w-[18%]' : 'w-[14%]',
           )}
@@ -163,7 +167,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
           )}
           {renderInputCell(
             { kind: 'nd' },
-            <span className={valueClass}>{formatScore(normalized.nd ?? 0, 1)}</span>,
+            <span className={valueClass}>{formatNatural(normalized.nd ?? 0, 3)}</span>,
             bonusDisabled ? 'w-[16%]' : 'w-[12%]',
           )}
           {/* 加点トグル（あん馬では非表示）
@@ -231,6 +235,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
       {editing && (
         <ScoreNumpad
+          key={cellKey(editing)}
           initial={cellValue(editing)}
           defaultIntegerDigits={editing.kind === 'final' ? 2 : 1}
           label={cellLabel(editing)}

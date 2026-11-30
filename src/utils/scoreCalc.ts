@@ -1,8 +1,9 @@
 import type { DigitalScores, Apparatus } from '../types';
 
 // E審判数ごとのE決定算出ルール
-// 1〜3人: 全員平均（小数第2位まで）
-// 4〜5人: 高低カット平均（最高1・最低1を除外して残りを平均、小数第3位まで）
+// 入力済みの E 点の件数で判定する（設定人数ではない）
+// 1〜3件: 全員平均（小数第2位で四捨五入）
+// 4〜6件: 高低カット平均（最高1・最低1を除外して残りを平均、小数第3位で四捨五入）
 // それ以上は将来拡張用に7-10人=2/2カット相当の規則も入れておく
 export function calcEFinal(eScores: (number | undefined)[]): number | undefined {
   const valid = eScores.filter((v): v is number => typeof v === 'number');
@@ -97,6 +98,13 @@ export function formatScore(v: number | undefined, digits = 3): string {
   return v.toFixed(digits);
 }
 
+// 小数部の桁数（最大 maxDigits）。浮動小数の誤差は maxDigits で丸めてから数える
+export function decimalPlaces(v: number, maxDigits = 3): number {
+  const s = String(Number(v.toFixed(maxDigits)));
+  const dot = s.indexOf('.');
+  return dot < 0 ? 0 : s.length - dot - 1;
+}
+
 // 表示用フォーマッタ（自然桁）: 最低1桁の小数を残し、最大 maxDigits まで表示。
 // 例) 8 → "8.0" / 8.5 → "8.5" / 8.55 → "8.55" / 8.5555 → "8.556"
 // 個人E スコアなど「ユーザが入力した有効数字をそのまま見たい」用途。
@@ -113,7 +121,9 @@ function avg(xs: number[]): number {
   return xs.reduce((a, b) => a + b, 0) / xs.length;
 }
 
+// 四捨五入。浮動小数の誤差で 8.8725*1000 = 8872.4999… となり切り捨てられるのを防ぐため微小量を足す
+// （得点は 0〜20 程度なので 1e-6 の補正は結果に影響しない）
 function roundN(x: number, n: number): number {
   const f = Math.pow(10, n);
-  return Math.round(x * f) / f;
+  return Math.round(x * f + 1e-6) / f;
 }
