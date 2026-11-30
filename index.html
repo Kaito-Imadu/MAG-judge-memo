@@ -5,7 +5,19 @@
     <link rel="icon" type="image/svg+xml" href="/MAG-judge-memo/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <!-- ステータスバーの背景色。表示中の画面に合わせて useThemeColor が書き換える -->
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#1B4F72" />
+    <script>
+      // 初回描画前に配色を決めて、ダーク／ライトのちらつきを防ぐ。
+      // 判定は src/utils/appearance.ts と同じ（実行時の正はそちら）。
+      (function () {
+        var theme = 'light';
+        try {
+          if (localStorage.getItem('mag-appearance') === 'system'
+            && window.matchMedia('(prefers-color-scheme: dark)').matches) theme = 'dark';
+        } catch (e) { /* 保存領域が使えない場合は白 */ }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <!--
       iOS 26 以降、black-translucent + viewport-fit=cover でステータスバー下にページを

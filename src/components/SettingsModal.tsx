@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { loadJudgeSettings, saveJudgeSettings } from '../utils/settings';
 import type { JudgeSettings } from '../utils/settings';
 import { chooseAppearance, readAppearance } from '../utils/appearance';
@@ -10,6 +10,15 @@ interface Props {
 export default function SettingsModal({ onClose }: Props) {
   const [settings, setSettings] = useState<JudgeSettings>(() => loadJudgeSettings());
   const [appearance, setAppearance] = useState(readAppearance);
+
+  // Escape キーでも閉じる（背景タップと同じ扱い）
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const update = (patch: Partial<JudgeSettings>) => {
     setSettings(prev => saveJudgeSettings({ ...prev, ...patch }));
@@ -31,7 +40,7 @@ export default function SettingsModal({ onClose }: Props) {
           <h2 className="text-lg font-bold text-gray-800 dark:text-gray-100">設定</h2>
           <button
             onClick={onClose}
-            className="w-10 h-10 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
+            className="w-11 h-11 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700"
             aria-label="設定を閉じる"
           >
             ×
@@ -45,7 +54,7 @@ export default function SettingsModal({ onClose }: Props) {
               {(['white', 'system'] as const).map(value => (
                 <button type="button" key={value} aria-pressed={appearance === value}
                   onClick={() => { chooseAppearance(value); setAppearance(value); }}
-                  className="min-h-11 flex-1 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 aria-pressed:border-teal-700 aria-pressed:bg-teal-50 aria-pressed:text-teal-800 dark:border-slate-600 dark:text-gray-200 dark:aria-pressed:bg-teal-900 dark:aria-pressed:text-teal-100">
+                  className="min-h-11 flex-1 rounded-lg border border-slate-300 text-sm font-bold text-slate-700 aria-pressed:border-accent aria-pressed:bg-accent aria-pressed:text-white dark:border-slate-600 dark:text-gray-200">
                   {value === 'white' ? '白' : '端末に合わせる'}
                 </button>
               ))}

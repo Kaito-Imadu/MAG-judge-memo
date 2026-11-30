@@ -311,7 +311,7 @@ export default function StatsModal({
                   key={t.key}
                   onClick={() => (mode === 'trial' ? setTrialTab(t.key as TrialTab) : setCompTab(t.key as CompTab))}
                   className={`px-3 py-1.5 text-sm font-bold ${
-                    active ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                    active ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                   }`}
                 >
                   {t.label}
@@ -330,7 +330,7 @@ export default function StatsModal({
                   onClick={() => setMetric(m)}
                   className={`px-2 py-1 rounded text-xs font-bold ${
                     metric === m
-                      ? 'bg-teal-100 text-teal-900 dark:bg-teal-900 dark:text-teal-100'
+                      ? 'bg-primary text-white'
                       : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                   }`}
                 >
@@ -409,7 +409,7 @@ export default function StatsModal({
           <button
             onClick={handleShare}
             disabled={sharing || !data}
-            className="ml-auto px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300 text-sm font-bold hover:bg-teal-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px] flex items-center gap-1.5"
+            className="ml-auto px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-bold hover:bg-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[40px] flex items-center gap-1.5"
             title="現在のチャートを画像で共有"
           >
             {sharing ? (
@@ -448,7 +448,7 @@ export default function StatsModal({
             <button
               onClick={handleShare}
               disabled={sharing || !data}
-              className="px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300 text-sm font-bold hover:bg-teal-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-bold hover:bg-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
               title="現在のチャートを画像で共有"
             >
               {sharing ? (

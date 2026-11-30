@@ -370,13 +370,13 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
             <div className="flex rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
               <button onClick={() => setView('ranking')}
                 className={`px-3 py-1.5 text-sm font-bold min-h-[40px] ${
-                  view === 'ranking' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                  view === 'ranking' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                 }`}>
                 🏆 ランキング
               </button>
               <button onClick={() => setView('stats')}
                 className={`px-3 py-1.5 text-sm font-bold min-h-[40px] ${
-                  view === 'stats' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
+                  view === 'stats' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                 }`}>
                 📊 統計
               </button>
@@ -390,7 +390,7 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
               <button
                 onClick={handleShare}
                 disabled={sharing || !data}
-                className="px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 dark:border-slate-600 dark:bg-slate-800 dark:text-teal-300 text-sm font-bold hover:bg-teal-50 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-lg bg-accent text-white text-sm font-bold hover:bg-primary disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px] flex items-center gap-1.5"
                 title="現在表示中のランキングを画像で共有"
               >
                 {sharing ? (
@@ -436,11 +436,11 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
           {mode === 'competition' && hasTeams && (
             <div className="flex rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
               <button onClick={() => setCompTab('individual')}
-                className={`px-3 py-1.5 text-sm font-bold ${compTab === 'individual' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                className={`px-3 py-1.5 text-sm font-bold ${compTab === 'individual' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                 個人
               </button>
               <button onClick={() => setCompTab('team')}
-                className={`px-3 py-1.5 text-sm font-bold ${compTab === 'team' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                className={`px-3 py-1.5 text-sm font-bold ${compTab === 'team' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                 団体
               </button>
             </div>
@@ -452,7 +452,7 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
                 <span className="text-xs text-gray-500">指標:</span>
                 {(['final', 'd', 'eFinal', 'mean'] as TeamMetric[]).map(m => (
                   <button key={m} onClick={() => setTeamMetric(m)}
-                    className={`px-2 py-1 rounded text-xs font-bold ${teamMetric === m ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                    className={`px-2 py-1 rounded text-xs font-bold ${teamMetric === m ? 'bg-accent text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                     {TEAM_METRIC_LABELS[m]}
                   </button>
                 ))}
@@ -463,11 +463,11 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
             <>
               <div className="flex rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
                 <button onClick={() => setTrialTab('aa')}
-                  className={`px-3 py-1.5 text-sm font-bold ${trialTab === 'aa' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                  className={`px-3 py-1.5 text-sm font-bold ${trialTab === 'aa' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                   AA
                 </button>
                 <button onClick={() => setTrialTab('apparatus')}
-                  className={`px-3 py-1.5 text-sm font-bold ${trialTab === 'apparatus' ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                  className={`px-3 py-1.5 text-sm font-bold ${trialTab === 'apparatus' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                   種目別
                 </button>
               </div>
@@ -475,7 +475,7 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
                 <div className="flex gap-1 flex-wrap">
                   {APPARATUS_LIST.map(a => (
                     <button key={a.code} onClick={() => setAppTab(a.code)}
-                      className={`px-2 py-1 rounded text-xs font-bold ${appTab === a.code ? 'bg-teal-100 text-teal-900 dark:bg-teal-900 dark:text-teal-100' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                      className={`px-2 py-1 rounded text-xs font-bold ${appTab === a.code ? 'bg-primary text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                       {a.code}
                     </button>
                   ))}
@@ -489,7 +489,7 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
               <span className="text-xs text-gray-500">ソート:</span>
               {(['final', 'd', 'eFinal'] as SortKey[]).map(k => (
                 <button key={k} onClick={() => setSortKey(k)}
-                  className={`px-2 py-1 rounded text-xs font-bold ${sortKey === k ? 'bg-teal-50 text-teal-800 dark:bg-teal-900 dark:text-teal-100' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
+                  className={`px-2 py-1 rounded text-xs font-bold ${sortKey === k ? 'bg-accent text-white' : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'}`}>
                   {SORT_LABELS[k]}
                 </button>
               ))}

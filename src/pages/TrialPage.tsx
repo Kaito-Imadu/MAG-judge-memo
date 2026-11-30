@@ -216,13 +216,13 @@ export default function TrialPage() {
     checkableAthletes.length > 0 && validCheckedCount === checkableAthletes.length;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="h-full flex flex-col overflow-hidden bg-bg-light text-slate-900 dark:bg-bg-dark dark:text-slate-100">
       <header
-        className="border-b border-slate-200 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 px-2 sm:px-4 pb-2.5 flex items-center gap-1 sm:gap-3 shrink-0"
+        className="bg-primary text-white px-2 sm:px-4 pb-2.5 flex items-center gap-1 sm:gap-3 shrink-0"
         style={{ paddingTop: 'max(var(--app-top-inset), 0.625rem)' }}
       >
         <button onClick={() => navigate('/')}
-          className="shrink-0 rounded-md text-teal-800 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-slate-800 text-sm font-medium min-h-[44px] px-2">ホーム</button>
+          className="shrink-0 rounded-md text-white/85 hover:text-white hover:bg-white/10 text-sm font-medium min-h-[44px] px-2">ホーム</button>
         {editingSessionName ? (
           <input
             autoFocus
@@ -235,13 +235,13 @@ export default function TrialPage() {
               else if (e.key === 'Escape') { setEditingSessionName(false); setSessionNameDraft(''); }
             }}
             onBlur={commitSessionName}
-            className="font-bold rounded-md px-2 py-1 min-h-[44px] bg-white text-slate-900 border border-teal-600 focus:border-teal-800 dark:bg-slate-800 dark:text-white dark:border-teal-400 min-w-0"
+            className="font-bold rounded-md px-2 py-1 min-h-[44px] bg-white/10 text-white placeholder-white/50 border border-white/30 focus:border-white min-w-0"
           />
         ) : (
           <button
             onClick={() => { setSessionNameDraft(session.name); setEditingSessionName(true); }}
             title="セッション名を変更"
-            className="min-w-0 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 rounded px-2 py-1 min-h-[44px] transition-colors flex items-center gap-1.5">
+            className="min-w-0 font-bold hover:bg-white/10 rounded px-2 py-1 min-h-[44px] transition-colors flex items-center gap-1.5">
             <span className="truncate">{session.name}</span>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-60">
               <path d="M12 20h9" />
@@ -250,10 +250,11 @@ export default function TrialPage() {
           </button>
         )}
         <button onClick={() => setShowRanking(true)}
-          className="ml-auto shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg border border-teal-200 bg-white text-teal-800 hover:bg-teal-50 dark:bg-slate-800 dark:text-teal-300 dark:border-slate-600 min-h-[44px] text-sm font-bold">
+          className="ml-auto shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 min-h-[44px] text-sm font-bold">
+          <span aria-hidden="true">🏆</span>
           <span>ランキング</span>
         </button>
-        <span className="hidden sm:inline shrink-0 text-sm text-slate-600 dark:text-slate-300">
+        <span className="hidden sm:inline shrink-0 text-sm text-white/70">
           {session.judgeMode}審判
           {session.judgeMode === 'E' ? ` (${session.eJudgeCount}人)` : ''}
         </span>
@@ -261,7 +262,7 @@ export default function TrialPage() {
 
       <div className="flex flex-col sm:flex-row flex-1 min-h-0 overflow-y-auto sm:overflow-hidden">
         {/* 左: 選手一覧 */}
-        <div className="w-full sm:w-64 max-h-[45dvh] sm:max-h-none border-b sm:border-b-0 sm:border-r border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex flex-col shrink-0">
+        <div className="w-full sm:w-64 max-h-[45dvh] sm:max-h-none border-b sm:border-b-0 sm:border-r border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 flex flex-col shrink-0">
           <div className="p-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
             <span className="font-bold text-sm text-gray-700 dark:text-gray-300">
               選手一覧
@@ -271,7 +272,7 @@ export default function TrialPage() {
             </span>
             <button
               onClick={() => { setShowBulk(true); setTimeout(() => document.getElementById('bulk-input')?.focus(), 50); }}
-              className="text-xs text-teal-800 dark:text-teal-300 font-medium px-2 py-1 rounded hover:bg-teal-50 dark:hover:bg-slate-800 min-h-[36px]"
+              className="text-xs text-accent font-medium px-2 py-1 rounded hover:bg-accent/10 min-h-[44px]"
               title="複数選手を一括入力">
               一括
             </button>
@@ -279,7 +280,7 @@ export default function TrialPage() {
 
           {/* 一括入力パネル */}
           {showBulk && (
-            <div className="p-2 border-b border-gray-200 dark:border-gray-700 bg-teal-50/60 dark:bg-teal-950/30">
+            <div className="p-2 border-b border-gray-200 dark:border-gray-700 bg-accent/5">
               <p className="text-xs text-gray-500 mb-1">改行・コンマで区切って入力</p>
               <textarea
                 id="bulk-input"
@@ -291,7 +292,7 @@ export default function TrialPage() {
               />
               <div className="flex gap-1 mt-1">
                 <button onClick={addBulkAthletes}
-                  className="flex-1 py-1.5 text-sm font-bold text-white bg-teal-700 rounded hover:bg-teal-800">
+                  className="flex-1 py-1.5 min-h-[44px] text-sm font-bold text-white bg-accent rounded hover:bg-primary">
                   追加
                 </button>
                 <button onClick={() => { setShowBulk(false); setBulkText(''); }}
@@ -310,7 +311,7 @@ export default function TrialPage() {
                   type="checkbox"
                   checked={allCheckableSelected}
                   onChange={toggleCheckAll}
-                  className="w-4 h-4 accent-teal-700 cursor-pointer"
+                  className="w-4 h-4 accent-accent cursor-pointer"
                 />
                 <span>全選択</span>
               </label>
@@ -330,7 +331,7 @@ export default function TrialPage() {
                 <div key={name}
                   className={`flex items-center px-2 py-0 cursor-pointer border-b border-gray-100 dark:border-gray-700 ${
                     selectedAthlete === name
-                      ? 'bg-teal-50 dark:bg-teal-950 border-l-4 border-l-teal-600'
+                      ? 'bg-accent/10 border-l-4 border-l-accent'
                       : 'border-l-4 border-l-transparent hover:bg-gray-50 dark:hover:bg-gray-700/50'
                   }`}>
                   {/* 一括共有用チェックボックス */}
@@ -345,7 +346,7 @@ export default function TrialPage() {
                       disabled={!checkable}
                       checked={checkable && checked}
                       onChange={() => checkable && toggleCheck(name)}
-                      className="w-4 h-4 accent-teal-700 cursor-pointer disabled:cursor-not-allowed"
+                      className="w-4 h-4 accent-accent cursor-pointer disabled:cursor-not-allowed"
                     />
                   </label>
                   <button onClick={() => setSelectedAthlete(name)}
@@ -354,14 +355,14 @@ export default function TrialPage() {
                     <span className="break-all">{name}</span>
                     {/* 採点済み種目数バッジ */}
                     {doneCount > 0 && (
-                      <span className="text-xs text-teal-800 dark:text-teal-300 font-bold">{doneCount}/6</span>
+                      <span className="text-xs text-success font-bold">{doneCount}/6</span>
                     )}
                     {/* 順位＋AA合計 */}
                     {(() => {
                       const r = aaRanking.get(name);
                       if (!r || typeof r.total !== 'number') return null;
                       return (
-                        <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 flex items-center gap-1">
+                        <span className="text-[10px] font-bold text-accent dark:text-sky-300 flex items-center gap-1">
                           <span>{r.rank}位</span>
                           <span className="font-mono">{formatScore(r.total, FINAL_SCORE_DECIMALS)}</span>
                         </span>
@@ -385,11 +386,11 @@ export default function TrialPage() {
 
           {/* 一括共有ボタン（チェック1名以上のとき） */}
           {validCheckedCount > 0 && (
-            <div className="p-2 border-t border-gray-200 dark:border-gray-700 bg-teal-50/60 dark:bg-teal-950/30">
+            <div className="p-2 border-t border-gray-200 dark:border-gray-700 bg-accent/5">
               <button
                 onClick={handleBulkExport}
                 disabled={bulkExporting}
-                className="w-full py-2 min-h-[44px] rounded bg-teal-700 text-white font-bold text-sm hover:bg-teal-800 disabled:opacity-50">
+                className="w-full py-2 min-h-[44px] rounded bg-accent text-white font-bold text-sm hover:bg-primary disabled:opacity-50">
                 {bulkExporting
                   ? (bulkProgress
                     ? `${bulkProgress.done}/${bulkProgress.total}人 処理中...`
@@ -419,7 +420,7 @@ export default function TrialPage() {
                 <button
                   onClick={addAthlete}
                   disabled={!newAthlete.trim()}
-                  className="px-3 py-2 rounded bg-teal-700 text-white font-bold text-sm disabled:opacity-40 hover:bg-teal-800 min-h-[44px]">
+                  className="px-3 py-2 rounded bg-accent text-white font-bold text-sm disabled:opacity-40 hover:bg-primary min-h-[44px]">
                   追加
                 </button>
               </div>
@@ -433,7 +434,7 @@ export default function TrialPage() {
             <div className="my-auto mx-auto w-full max-w-2xl">
               <div className="mb-5 sm:mb-7 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-slate-300 dark:border-slate-700 pb-3">
                 <h2 className="min-w-0 break-all text-2xl sm:text-3xl font-bold tracking-tight">{selectedAthlete}</h2>
-                <span className="shrink-0 text-sm font-medium text-slate-600 dark:text-slate-300">記録済み <strong className="text-teal-800 dark:text-teal-300 tabular-nums">{selectedScoredCount} / 6</strong> 種目</span>
+                <span className="shrink-0 text-sm font-medium text-slate-600 dark:text-slate-300">記録済み <strong className="text-success tabular-nums">{selectedScoredCount} / 6</strong> 種目</span>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">
                 {APPARATUS_LIST.map(a => {
@@ -441,17 +442,17 @@ export default function TrialPage() {
                   const done = hasMemoContent(entry?.record);
                   return (
                     <button key={a.code} onClick={() => openJudge(a.code)}
-                      className={`rounded-xl border bg-white dark:bg-slate-900 text-left px-4 py-3 sm:px-5 sm:py-4 min-w-0 hover:shadow-sm transition-colors ${
+                      className={`rounded-xl border-2 bg-white dark:bg-gray-800 shadow-md text-left px-4 py-3 sm:px-5 sm:py-4 min-w-0 hover:shadow-lg transition-colors ${
                         done
-                          ? 'border-teal-500 dark:border-teal-600 hover:border-teal-700'
-                          : 'border-slate-200 dark:border-slate-700 hover:border-slate-400'
+                          ? 'border-success/60 bg-success/5 dark:bg-success/10 hover:border-success'
+                          : 'border-slate-200 dark:border-gray-700 hover:border-accent'
                       }`}>
                       <div className="flex items-baseline justify-between gap-2">
                         <span className="text-base sm:text-lg font-bold">{a.name}</span>
-                        <span className="font-mono text-xs tracking-wider text-slate-500 dark:text-slate-400">{a.code}</span>
+                        <span className="font-mono text-sm font-bold tracking-wider text-primary dark:text-sky-300">{a.code}</span>
                       </div>
                       <div className={`mt-3 min-h-7 flex items-center gap-1.5 text-xs ${
-                        done ? 'text-teal-800 dark:text-teal-300' : 'text-slate-500 dark:text-slate-400'
+                        done ? 'text-primary dark:text-sky-200' : 'text-slate-500 dark:text-slate-400'
                       }`}>
                         {typeof entry?.final === 'number' ? (
                           <><span>決定点</span><strong className="text-lg sm:text-xl tabular-nums">{formatScore(entry.final, FINAL_SCORE_DECIMALS)}</strong></>
@@ -467,8 +468,8 @@ export default function TrialPage() {
               <div className="mt-5 text-right">
                 <button onClick={handleExport}
                   disabled={exporting || selectedScoredCount === 0}
-                  className="px-5 py-2.5 min-h-[44px] rounded-lg bg-teal-700 text-white text-sm font-bold
-                             hover:bg-teal-800 disabled:opacity-50 transition-colors">
+                  className="px-5 py-2.5 min-h-[44px] rounded-lg bg-accent text-white text-sm font-bold
+                             hover:bg-primary disabled:opacity-50 transition-colors">
                   {exporting
                     ? '作成中...'
                     : selectedScoredCount === 0

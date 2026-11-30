@@ -6,14 +6,14 @@
   --color-accent: #2E86C1;
   --color-success: #27AE60;
   --color-danger: #E74C3C;
-  --color-bg-light: #ffffff;
+  --color-bg-light: #F8F9FA;
   --color-bg-dark: #1A1A2E;
   --font-sans: "Noto Sans JP", system-ui, sans-serif;
 }
 
 :root {
   color-scheme: light;
-  background: #fff;
+  background: #F8F9FA;
   /*
    * iOS 26 以降、ホーム画面 Web App のステータスバー下には Liquid Glass の
    * ぼかし帯が描かれ、safe-area-inset の少し下まで滲む。CSS から無効化できないので、
@@ -34,7 +34,7 @@
   padding-top: max(var(--app-top-inset), 1rem);
 }
 
-:root[data-theme="dark"] { color-scheme: dark; background: #18252d; }
+:root[data-theme="dark"] { color-scheme: dark; background: #1A1A2E; }
 
 html, body, #root {
   margin: 0;
@@ -57,16 +57,16 @@ html, body, #root {
 }
 
 .score-cell { font-variant-numeric: tabular-nums; }
-.score-cell:hover { background-color: rgb(69 160 158 / 9%); }
+.score-cell:hover { background-color: rgb(46 134 193 / 8%); }
 .score-total, .score-total:hover {
-  background: #f3faf9;
-  border-inline-start: 2px solid #398b83;
+  background: #eef5fb;
+  border-inline-start: 2px solid #2E86C1;
 }
-.score-total > span { color: #115951; }
-.score-total > span:first-child { color: #43615f; }
-:root[data-theme="dark"] .score-total { background: #163a50; }
+.score-total > span { color: #1B4F72; }
+.score-total > span:first-child { color: #4a6477; }
+:root[data-theme="dark"] .score-total { background: #1B4F72; }
 :root[data-theme="dark"] .score-total > span { color: #fff; }
-:root[data-theme="dark"] .score-total > span:first-child { color: #a9e6dd; }
+:root[data-theme="dark"] .score-total > span:first-child { color: #b9dcf3; }
 
 .score-pad {
   --pad-top: max(3dvh, var(--app-top-inset));
@@ -74,23 +74,24 @@ html, body, #root {
   inset-block: var(--pad-top) var(--pad-bottom);
   max-height: calc(100dvh - var(--pad-top) - var(--pad-bottom));
 }
-.score-pad::backdrop { background: rgb(12 27 41 / 52%); }
+.score-pad::backdrop { background: rgb(0 0 0 / 45%); }
 .score-pad-key {
   min-height: 3.25rem;
   border-radius: .65rem;
-  background: #edf2f5;
-  color: #203a49;
+  background: #eef2f6;
+  color: #1B4F72;
   font-size: 1.125rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   touch-action: manipulation;
 }
-.score-pad-key:active { background: #cedfe4; }
-.score-pad-key.score-pad-done { background: #12685f; color: white; }
-:root[data-theme="dark"] .score-pad-key:not(.score-pad-done) { background: #334754; color: #edf6f9; }
-:root[data-theme="dark"] .score-pad-key:not(.score-pad-done):active { background: #405867; }
+.score-pad-key:active { background: #d3e4f1; }
+.score-pad-key.score-pad-done { background: #2E86C1; color: white; }
+.score-pad-key.score-pad-done:active { background: #1B4F72; }
+:root[data-theme="dark"] .score-pad-key:not(.score-pad-done) { background: #374151; color: #f1f5f9; }
+:root[data-theme="dark"] .score-pad-key:not(.score-pad-done):active { background: #4b5563; }
 :where(button, input, select, textarea):focus-visible {
-  outline: 3px solid #28928b;
+  outline: 3px solid #2E86C1;
   outline-offset: -3px;
 }
 
