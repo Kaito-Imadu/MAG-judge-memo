@@ -395,7 +395,7 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
               >
                 {sharing ? (
                   <>
-                    <span className="inline-block w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span className="inline-block w-3 h-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
                     <span>生成中…</span>
                   </>
                 ) : (
@@ -616,11 +616,11 @@ function TeamRankingTable({ ranked, unqualified, topN, metricLabel, decimals }: 
                     <span className="font-bold text-gray-800 dark:text-gray-200">{t.teamName}</span>
                   </button>
                 </td>
-                <td className="px-3 py-2 text-sm font-mono text-right text-gray-600">{t.members.length}</td>
+                <td className="px-3 py-2 text-sm font-mono text-right text-gray-600 dark:text-gray-300">{t.members.length}</td>
                 <td className={`px-3 py-2 text-sm font-mono text-right font-bold ${typeof r.score === 'number' ? 'text-primary dark:text-accent' : 'text-gray-300'}`}>
                   {formatScore(r.score, decimals) || '-'}
                 </td>
-                <td className="px-3 py-2 text-xs font-mono text-right text-gray-600">
+                <td className="px-3 py-2 text-xs font-mono text-right text-gray-600 dark:text-gray-300">
                   {t.pickedValues.map(v => formatScore(v, decimals)).join(' + ') || '-'}
                 </td>
                 <td className="px-3 py-2 text-xs font-mono text-right text-danger">

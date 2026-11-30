@@ -229,6 +229,8 @@ export default function TrialPage() {
             value={sessionNameDraft}
             onChange={e => setSessionNameDraft(e.target.value)}
             onKeyDown={e => {
+              // IME 変換確定の Enter / Escape では確定・取消しない
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
               if (e.key === 'Enter') commitSessionName();
               else if (e.key === 'Escape') { setEditingSessionName(false); setSessionNameDraft(''); }
             }}
@@ -293,7 +295,7 @@ export default function TrialPage() {
                   追加
                 </button>
                 <button onClick={() => { setShowBulk(false); setBulkText(''); }}
-                  className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700 rounded hover:bg-gray-100">
+                  className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700 rounded hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800">
                   キャンセル
                 </button>
               </div>
