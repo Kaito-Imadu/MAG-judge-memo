@@ -10,7 +10,8 @@ This is a React 19 + TypeScript + Vite PWA for men’s artistic gymnastics judgi
 - `src/components/JudgeSheet.tsx` is the core handwriting canvas and judging sheet UI.
 - `src/db/database.ts` defines Dexie/IndexedDB schemas.
 - `src/constants/` stores apparatus and deduction definitions.
-- `src/utils/` contains shared sheet rendering and PNG export logic.
+- `src/utils/` contains score calculation, shared sheet rendering, PNG export, page delete/restore (`memoPages.ts`), and appearance logic.
+- `src/hooks/` contains Dexie live queries (`useSessionScores.ts`) and the save-before-navigate helper (`useSheetPageAction.ts`).
 - `public/` stores PWA assets; `scripts/` generates icons; `docs/` contains diagrams.
 
 There is no dedicated `tests/` directory yet.

@@ -60,6 +60,8 @@ const COLORS = [
 ];
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
 const SAVE_DEBOUNCE = 1500;
+// 読み込みが速い通常のページ切替で白い画面が一瞬出ないよう、待ち表示はこの時間を過ぎてから出す
+const LOADING_MESSAGE_DELAY = 300;
 // 横線ハンドル定数
 const HLINE_HANDLE_R = 5;        // ハンドル円の半径
 const HLINE_HANDLE_HIT = 16;     // ハンドルタップ判定半径
@@ -356,6 +358,8 @@ export default function JudgeSheet({
   const failedWriteId = useRef<string | null>(null);
   const [saveErrorId, setSaveErrorId] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<{ id: string; failed: boolean } | null>(null);
+  // 読み込みが LOADING_MESSAGE_DELAY を超えた recordId（待ち表示を出す対象）
+  const [slowLoadId, setSlowLoadId] = useState<string | null>(null);
   const prevApparatus = useRef<Apparatus>(apparatus);
   const prevAthleteName = useRef(athleteName);
   const prevPageNumber = useRef(pageNumber);
@@ -437,8 +441,9 @@ export default function JudgeSheet({
     saveScores?: DigitalScores,
     saveDigitalAthleteName?: string,
   ) => {
-    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    // 書き込めないとき（未読込・保存抑止中）は保留中のタイマーを残し、未保存の変更があることを示し続ける
     if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
@@ -703,6 +708,8 @@ export default function JudgeSheet({
       redrawStatic();
       clearActive();
       setLoadState({ id: recordId, failed: false });
+      // 同じ recordId に戻ってきたとき、前回の「遅かった」記録で待ち表示が一瞬出ないようにする
+      setSlowLoadId(null);
     }).catch(() => {
       if (cancelled) return;
       loadedRecordId.current = null;
@@ -710,6 +717,14 @@ export default function JudgeSheet({
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordId]);
+
+  // 読み込みが長引いたときだけ「読み込み中」を出す（それまでは操作だけ止めて画面はそのまま）
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (loadedRecordId.current !== recordId) setSlowLoadId(recordId);
+    }, LOADING_MESSAGE_DELAY);
+    return () => window.clearTimeout(timer);
   }, [recordId]);
 
   // === resize: 両Canvas を同期 ===
@@ -777,6 +792,9 @@ export default function JudgeSheet({
     return () => { void flushPendingSave(); };
   }, [flushPendingSave]);
 
+  // ========== ネイティブ Pointer Events（2層Canvas版・安定化） ==========
+  // 描画中にリスナーが再登録されないよう、依存は安定した flushPendingSave のみ（sessionId が変わらない限り不変）。
+  // それ以外の最新の関数は ref 経由で参照する。
   useEffect(() => {
     const activeCv = activeCanvasRef.current;
     if (!activeCv) return;
@@ -935,9 +953,17 @@ export default function JudgeSheet({
       }
       e.preventDefault();
 
+      // Apple Pencil が離れたのに pointerup が届かず、hover の move だけ来るケースを完了扱いにする。
       const hovering = e.pointerType === 'pen' && e.buttons === 0 && e.pressure === 0;
       if (hovering && !cur.current) {
+        // 消しゴムでなぞり終えた場合は pointerup と同様にペンへ戻す
+        const wasErasing = eraserMode.current && draggingLineIdx.current === null;
+        logPtr({ ev: 'pen-hover-finish', pt: e.pointerType, pid: e.pointerId });
         resetStuckState();
+        if (wasErasing) {
+          eraserMode.current = false;
+          setTick(t => t + 1);
+        }
         return;
       }
 
@@ -1426,10 +1452,11 @@ export default function JudgeSheet({
 
   const sheetReady = loadState?.id === recordId && !loadState.failed;
   const loadFailed = loadState?.id === recordId && loadState.failed;
+  const showLoadingMessage = !sheetReady && slowLoadId === recordId;
 
   return (
     <>
-      {!sheetReady && (
+      {(loadFailed || showLoadingMessage) && (
         <div role="status" className="fixed inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-white text-gray-600 dark:bg-gray-950 dark:text-gray-300">
           {loadFailed ? (
             <>
