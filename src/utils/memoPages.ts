@@ -12,8 +12,6 @@ export interface PageRemoval {
   rosterSlot?: { rotation: Rotation; index: number };
 }
 
-export class AmbiguousRosterError extends Error {}
-
 export async function readSessionPages(sessionId: string) {
   const [records, rotations] = await Promise.all([
     db.memoRecords.where('sessionId').equals(sessionId).sortBy('pageNumber'),
@@ -22,52 +20,61 @@ export async function readSessionPages(sessionId: string) {
   return { records, rotations };
 }
 
+type Roster = Pick<Rotation, 'startPage' | 'athletes'>;
+
+// 1ローテ分の名簿を現在のページに合わせる。確実に判定できない場合は null（名簿はそのまま）。
+function alignRoster(rotation: Rotation, records: MemoRecord[], byPage: Map<number, MemoRecord>): Roster | null {
+  const { startPage, athletes } = rotation;
+  const tagged = records.filter(r => r.rotationId === rotation.id);
+  const start = tagged[0]?.pageNumber;
+  const contiguous = start !== undefined && tagged.every((r, i) => r.pageNumber === start + i);
+  if (start !== undefined && contiguous && tagged.length === athletes.length) {
+    // 名前は採点画面で単独で変更できる。全枠のIDが一致すれば名前で推測する必要はない。
+    return { startPage: start, athletes };
+  }
+  const intact = athletes.every((name, i) => {
+    const record = byPage.get(startPage + i);
+    return record && (!record.rotationId || record.rotationId === rotation.id) &&
+      record.digitalAthleteName === name;
+  }) && tagged.every(r => r.pageNumber >= startPage && r.pageNumber < startPage + athletes.length);
+  if (intact) return { startPage, athletes };
+
+  // 旧版の削除で途中のページだけ消えた名簿。所属が明示されたページが連続し、名前が元の名簿の部分列で、
+  // 所属不明の同名ページも無い場合だけ、消えた行を落とす。
+  if (start === undefined || !contiguous || tagged.length >= athletes.length) return null;
+  if (records.some(r => !r.rotationId && r.digitalAthleteName && athletes.includes(r.digitalAthleteName))) return null;
+  const names = tagged.map(r => r.digitalAthleteName ?? '');
+  let previous = -1;
+  for (const name of names) {
+    previous = athletes.indexOf(name, previous + 1);
+    if (!name || previous === -1) return null;
+  }
+  return { startPage: start, athletes: names };
+}
+
 // 旧版の削除は memoRecords だけを詰め、名簿と先頭ページを更新していなかった。
-// 採点メモに明示された所属を優先し、全員のページを説明できる場合にだけ名簿を修復する。
+// 採点メモに明示された所属を優先し、確実に説明できる名簿だけを修復する。
+// 判定できない名簿は従来どおりページ位置だけで扱い、削除そのものは止めない（現状より悪化させない）。
 async function alignRosters(sessionId: string) {
   const { records, rotations } = await readSessionPages(sessionId);
   const byPage = new Map(records.map(r => [r.pageNumber, r]));
-  const occupied = new Set<number>();
-  const ambiguous = () => new AmbiguousRosterError('ローテーションの名簿とページの対応を特定できないため、変更を中止しました。');
-  if (records.some(r => r.rotationId && !rotations.some(g => g.id === r.rotationId))) throw ambiguous();
+  const aligned = rotations.map(rotation => alignRoster(rotation, records, byPage) ?? rotation);
 
-  for (const rotation of rotations) {
-    const tagged = records.filter(r => r.rotationId === rotation.id);
-    const start = tagged[0]?.pageNumber;
-    const contiguous = start !== undefined && tagged.every((r, i) => r.pageNumber === start + i);
-    let { startPage, athletes } = rotation;
-    if (start !== undefined && contiguous && tagged.length === athletes.length) {
-      // 名前は採点画面で単独で変更できる。全枠のIDが一致すれば名前で推測する必要はない。
-      startPage = start;
-    } else {
-      const intact = athletes.every((name, i) => {
-        const record = byPage.get(startPage + i);
-        return record && (!record.rotationId || record.rotationId === rotation.id) &&
-          record.digitalAthleteName === name;
-      }) && tagged.every(r => r.pageNumber >= startPage && r.pageNumber < startPage + athletes.length);
-      if (!intact) {
-        if (start === undefined || !contiguous || tagged.length >= athletes.length) throw ambiguous();
-        // 名前と並びが元の名簿の部分列で、所属不明の同名ページも無い場合だけ、消えた行を落とす。
-        if (records.some(r => !r.rotationId && r.digitalAthleteName && athletes.includes(r.digitalAthleteName))) throw ambiguous();
-        const names = tagged.map(r => r.digitalAthleteName ?? '');
-        let previous = -1;
-        for (const name of names) {
-          previous = athletes.indexOf(name, previous + 1);
-          if (!name || previous === -1) throw ambiguous();
-        }
-        startPage = start;
-        athletes = names;
-      }
-    }
-    for (let i = 0; i < athletes.length; i++) {
-      const page = startPage + i;
-      if (occupied.has(page)) throw ambiguous();
-      occupied.add(page);
-    }
+  // 修復後に範囲が重なるなら、どれかの推定が誤っている。修復せず元の名簿で扱う。
+  const occupied = new Set<number>();
+  const overlaps = aligned.some(({ startPage, athletes }) => athletes.some((_, i) => {
+    if (occupied.has(startPage + i)) return true;
+    occupied.add(startPage + i);
+    return false;
+  }));
+  if (overlaps) return rotations;
+
+  for (let i = 0; i < rotations.length; i++) {
+    const rotation = rotations[i];
+    const { startPage, athletes } = aligned[i];
     if (startPage !== rotation.startPage || athletes !== rotation.athletes) {
       await db.rotations.update(rotation.id, { startPage, athletes });
-      rotation.startPage = startPage;
-      rotation.athletes = athletes;
+      rotations[i] = { ...rotation, startPage, athletes };
     }
   }
   return rotations;
@@ -111,11 +118,12 @@ export async function removeMemoPage(scope: PageScope, page: number) {
   });
 }
 
+// removeMemoPage のちょうど逆操作。削除後に編集されたページも、最新の内容を保ったまま元の番号へ送る。
+// 名簿の修復は削除時に済んでいるので、ここで再判定はしない（判定が変わると取り消しがずれるため）。
 export async function restoreMemoPage(scope: PageScope, removal: PageRemoval) {
   return db.transaction('rw', db.memoRecords, db.rotations, async () => {
     const { page, record, rosterSlot } = removal;
-    // 削除後に編集されたページも、最新の内容を保ったまま元の番号へ送る。
-    const rotations = scope.apparatus ? [] : await alignRosters(scope.sessionId);
+    const rotations = scope.apparatus ? [] : (await readSessionPages(scope.sessionId)).rotations;
     await shiftRecords(scope, page, 1);
     if (record) await db.memoRecords.add(record);
     for (const rotation of rotations) {

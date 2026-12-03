@@ -58,20 +58,28 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
   const [showImporter, setShowImporter] = useState(false);
   const [importCandidates, setImportCandidates] = useState<ImportCandidate[]>([]);
 
-  // 既存レコードの content 有無を取得して rows に反映（削除確認用）
+  // 既存レコードの content 有無を取得して rows に反映（削除確認用）。
+  // 採点画面のヘッダーで改名した名前はレコードにだけ入っているので、行の初期値もそちらに合わせる
+  // （名簿の名前のまま保存すると改名が元に戻ってしまう）。
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const flags: boolean[] = [];
+      const recs: (MemoRecord | undefined)[] = [];
       for (let i = 0; i < rotation.athletes.length; i++) {
         const page = rotation.startPage + i;
-        const rec = await db.memoRecords.get(`comp:${session.id}:${page}`);
-        flags.push(recordHasUserContent(rec));
+        recs.push(await db.memoRecords.get(`comp:${session.id}:${page}`));
       }
       if (cancelled) return;
       setRows(prev => prev.map((r) => {
         if (r.originalIdx === null) return r;
-        return { ...r, hasContent: flags[r.originalIdx] ?? false };
+        const rec = recs[r.originalIdx];
+        const savedName = rec?.digitalAthleteName?.trim();
+        const untouched = r.name === rotation.athletes[r.originalIdx];
+        return {
+          ...r,
+          name: untouched && savedName ? savedName : r.name,
+          hasContent: recordHasUserContent(rec),
+        };
       }));
     })();
     return () => { cancelled = true; };
@@ -98,7 +106,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
           if (!rec) return;
           candidates.push({
             recordId: rec.id,
-            athleteName: name,
+            athleteName: rec.digitalAthleteName?.trim() || name,
             rotationLabel: `${baseLabel} #${idx + 1}`,
             hasContent: recordHasUserContent(rec),
           });
@@ -253,25 +261,38 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
           }
         }
 
-        // 4. ローテーションの新 startPage を順に計算（先頭=1から累積）
+        // 4. 旧ページ順に「ローテ」と「ローテ外の1ページ」を並べ直し、新しいページ番号を振る。
+        //    ローテ外ページ（+ 次の選手 等）は前後のローテとの位置関係を保つ（末尾へ寄せない）。
+        //    どのローテの範囲にも入らないレコードは rotationId の有無に関わらずそのまま残す。
+        const covered = new Set<number>();
+        for (const rot of allRotations) {
+          for (let i = 0; i < rot.athletes.length; i++) covered.add(rot.startPage + i);
+        }
+        const lastPage = Math.max(0, ...allRecords.map(r => r.pageNumber), ...covered);
+        const placed = new Set<Entry>();
+        const looseRecords: { record: MemoRecord; newPage: number }[] = [];
         let nextPage = 1;
-        for (const entry of layout) {
+        const place = (entry: Entry) => {
+          placed.add(entry);
           entry.rot = { ...entry.rot, startPage: nextPage };
           if (entry.isCurrent) newStartPage = nextPage;
           nextPage += entry.slots.length;
+        };
+        for (let page = 1; page <= lastPage; page++) {
+          layout.filter(e => !placed.has(e) && e.rot.startPage === page).forEach(place);
+          if (covered.has(page)) continue;
+          const loose = recordByPage.get(page);
+          if (loose) looseRecords.push({ record: loose, newPage: nextPage });
+          nextPage += 1; // 未保存の空ページも1ページとして位置を保つ
         }
+        layout.filter(e => !placed.has(e)).forEach(place);
 
-        // 5. ローテに属さない solo レコードを末尾に再配置
-        const soloRecords = allRecords
-          .filter(r => !r.rotationId)
-          .sort((a, b) => a.pageNumber - b.pageNumber);
-
-        // 6. 既存レコードを全削除（一旦リセット）
+        // 5. 既存レコードを全削除（一旦リセット）
         for (const r of allRecords) {
           await db.memoRecords.delete(r.id);
         }
 
-        // 7. ローテーション順にレコードを再書き込み
+        // 6. ローテーション順にレコードを再書き込み
         for (const entry of layout) {
           for (let i = 0; i < entry.slots.length; i++) {
             const slot = entry.slots[i];
@@ -295,18 +316,21 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
           }
         }
 
-        // 8. solo レコードを末尾に再書き込み
-        for (const r of soloRecords) {
-          await db.memoRecords.put({
-            ...r,
-            id: `comp:${sessionId}:${nextPage}`,
-            pageNumber: nextPage,
-            updatedAt: new Date(),
-          });
-          nextPage += 1;
+        // 7. ローテ外のレコードを元の並び順のまま再書き込み
+        for (const { record, newPage } of looseRecords) {
+          if (record.pageNumber === newPage) {
+            await db.memoRecords.put(record);
+          } else {
+            await db.memoRecords.put({
+              ...record,
+              id: `comp:${sessionId}:${newPage}`,
+              pageNumber: newPage,
+              updatedAt: new Date(),
+            });
+          }
         }
 
-        // 9. ローテーションを更新
+        // 8. ローテーションを更新
         for (const entry of layout) {
           await db.rotations.put(entry.rot);
         }

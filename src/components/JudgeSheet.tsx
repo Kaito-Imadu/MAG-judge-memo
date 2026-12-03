@@ -60,6 +60,8 @@ const COLORS = [
 ];
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
 const SAVE_DEBOUNCE = 1500;
+// 読み込みが速い通常のページ切替で白い画面が一瞬出ないよう、待ち表示はこの時間を過ぎてから出す
+const LOADING_MESSAGE_DELAY = 300;
 // 横線ハンドル定数
 const HLINE_HANDLE_R = 5;        // ハンドル円の半径
 const HLINE_HANDLE_HIT = 16;     // ハンドルタップ判定半径
@@ -267,7 +269,7 @@ function Stopwatch() {
         onClick={toggleStopwatch}
         title={stopwatchRunning ? '停止' : '開始'}
         aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
-        className={`shrink-0 px-4 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[110px]
+        className={`shrink-0 px-3 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[92px]
                     border transition-colors inline-flex items-center justify-center gap-2
                     ${stopwatchRunning
                       ? 'bg-success/10 border-success text-success'
@@ -352,10 +354,16 @@ export default function JudgeSheet({
   const sizeRef = useRef({ w: 0, h: 0 });
   const prevRecordId = useRef<string>('');
   const loadedRecordId = useRef<string | null>(null);
+  // 読み込み時にレコードが存在しなかったか（開いただけのページを保存しないための判定）
+  const loadedMissing = useRef(false);
+  // 自動で入れた既定の横線（JSON）。これと同じなら利用者の編集とはみなさない
+  const defaultLinesJson = useRef('[]');
   const lastWrite = useRef<Promise<void> | null>(null);
   const failedWriteId = useRef<string | null>(null);
   const [saveErrorId, setSaveErrorId] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<{ id: string; failed: boolean } | null>(null);
+  // 読み込みが LOADING_MESSAGE_DELAY を超えた recordId（待ち表示を出す対象）
+  const [slowLoadId, setSlowLoadId] = useState<string | null>(null);
   const prevApparatus = useRef<Apparatus>(apparatus);
   const prevAthleteName = useRef(athleteName);
   const prevPageNumber = useRef(pageNumber);
@@ -437,11 +445,19 @@ export default function JudgeSheet({
     saveScores?: DigitalScores,
     saveDigitalAthleteName?: string,
   ) => {
-    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    // 書き込めないとき（未読込・保存抑止中）は保留中のタイマーを残し、未保存の変更があることを示し続ける
     if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
+    // 開いただけで何も書いていない新規ページは保存しない（空レコードを増やさない）
+    const untouchedLines = linesToSave.length === 0 || JSON.stringify(linesToSave) === defaultLinesJson.current;
+    if (loadedMissing.current && data.length === 0 && !hasAnyScore(scoresToSave) &&
+        !saveDigitalAthleteName?.trim() && untouchedLines) {
+      return lastWrite.current ?? Promise.resolve();
+    }
+    loadedMissing.current = false;
     const write = db.memoRecords.put({
       id,
       sessionId,
@@ -666,6 +682,8 @@ export default function JudgeSheet({
     db.memoRecords.get(recordId).then((saved) => {
       if (cancelled) return;
       loadedRecordId.current = recordId;
+      loadedMissing.current = !saved;
+      defaultLinesJson.current = '[]';
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
@@ -694,6 +712,7 @@ export default function JudgeSheet({
         && settingsRef.current.autoHorizontalLine;
       if (pendingDefaultHorizontalLine.current && sizeRef.current.w > 0 && sizeRef.current.h > 0) {
         horizontalLines.current = createDefaultHorizontalLines();
+        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
         saveRef.current();
       }
@@ -703,6 +722,8 @@ export default function JudgeSheet({
       redrawStatic();
       clearActive();
       setLoadState({ id: recordId, failed: false });
+      // 同じ recordId に戻ってきたとき、前回の「遅かった」記録で待ち表示が一瞬出ないようにする
+      setSlowLoadId(null);
     }).catch(() => {
       if (cancelled) return;
       loadedRecordId.current = null;
@@ -710,6 +731,14 @@ export default function JudgeSheet({
     });
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordId]);
+
+  // 読み込みが長引いたときだけ「読み込み中」を出す（それまでは操作だけ止めて画面はそのまま）
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (loadedRecordId.current !== recordId) setSlowLoadId(recordId);
+    }, LOADING_MESSAGE_DELAY);
+    return () => window.clearTimeout(timer);
   }, [recordId]);
 
   // === resize: 両Canvas を同期 ===
@@ -737,6 +766,7 @@ export default function JudgeSheet({
       redrawStatic();
       if (pendingDefaultHorizontalLine.current) {
         horizontalLines.current = createDefaultHorizontalLines();
+        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
         redrawStatic();
         saveRef.current();
@@ -777,6 +807,9 @@ export default function JudgeSheet({
     return () => { void flushPendingSave(); };
   }, [flushPendingSave]);
 
+  // ========== ネイティブ Pointer Events（2層Canvas版・安定化） ==========
+  // 描画中にリスナーが再登録されないよう、依存は安定した flushPendingSave のみ（sessionId が変わらない限り不変）。
+  // それ以外の最新の関数は ref 経由で参照する。
   useEffect(() => {
     const activeCv = activeCanvasRef.current;
     if (!activeCv) return;
@@ -935,9 +968,17 @@ export default function JudgeSheet({
       }
       e.preventDefault();
 
+      // Apple Pencil が離れたのに pointerup が届かず、hover の move だけ来るケースを完了扱いにする。
       const hovering = e.pointerType === 'pen' && e.buttons === 0 && e.pressure === 0;
       if (hovering && !cur.current) {
+        // 消しゴムでなぞり終えた場合は pointerup と同様にペンへ戻す
+        const wasErasing = eraserMode.current && draggingLineIdx.current === null;
+        logPtr({ ev: 'pen-hover-finish', pt: e.pointerType, pid: e.pointerId });
         resetStuckState();
+        if (wasErasing) {
+          eraserMode.current = false;
+          setTick(t => t + 1);
+        }
         return;
       }
 
@@ -1426,10 +1467,11 @@ export default function JudgeSheet({
 
   const sheetReady = loadState?.id === recordId && !loadState.failed;
   const loadFailed = loadState?.id === recordId && loadState.failed;
+  const showLoadingMessage = !sheetReady && slowLoadId === recordId;
 
   return (
     <>
-      {!sheetReady && (
+      {(loadFailed || showLoadingMessage) && (
         <div role="status" className="fixed inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-white text-gray-600 dark:bg-gray-950 dark:text-gray-300">
           {loadFailed ? (
             <>
@@ -1450,7 +1492,7 @@ export default function JudgeSheet({
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-2 border-b border-slate-200 px-2 py-2 bg-white dark:border-slate-700 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
+      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1548,11 +1590,11 @@ export default function JudgeSheet({
         {toolbarExtra}
 
         {showApparatusTabs && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5">
             {APPARATUS_LIST.map((a) => (
               <button key={a.code} onClick={() => handleApparatusChange(a.code)}
-                className={`px-2.5 py-1 rounded text-xs font-bold min-h-[36px] ${
-                  apparatus === a.code ? 'bg-primary text-white' : 'text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-600'
+                className={`px-2 py-1 rounded text-xs font-bold min-h-[44px] min-w-[44px] ${
+                  apparatus === a.code ? 'bg-primary text-white' : 'text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
                 }`}>
                 {a.code}
               </button>
@@ -1561,12 +1603,16 @@ export default function JudgeSheet({
         )}
         {onBack && (
           <button onClick={handleBack}
-            className="ml-auto shrink-0 px-3 py-1 rounded text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 min-h-[36px]">
+            className="ml-auto shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
+                       bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
+                       hover:bg-gray-200 dark:hover:bg-gray-600">
             ← 戻る
           </button>
         )}
         <button onClick={handleHome}
-          className={`${onBack ? '' : 'ml-auto'} shrink-0 px-3 py-1 rounded text-xs text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 min-h-[36px]`}
+          className={`${onBack ? '' : 'ml-auto'} shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
+                      bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
+                      hover:bg-gray-200 dark:hover:bg-gray-600`}
           title="ホーム">
           ⌂ ホーム
         </button>

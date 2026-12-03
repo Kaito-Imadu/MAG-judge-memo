@@ -1,6 +1,5 @@
 import { useRef, useState } from 'react';
 import type { JudgeSheetHandle } from '../components/JudgeSheet';
-import { AmbiguousRosterError } from '../utils/memoPages';
 
 export function useSheetPageAction() {
   const sheetRef = useRef<JudgeSheetHandle>(null);
@@ -14,9 +13,8 @@ export function useSheetPageAction() {
     try {
       await sheetRef.current?.flush();
       await action();
-    } catch (err) {
-      window.alert(err instanceof AmbiguousRosterError ? err.message :
-        'ページの操作を完了できませんでした。記録を確認して、もう一度お試しください。');
+    } catch {
+      window.alert('ページの操作を完了できませんでした。記録を確認して、もう一度お試しください。');
     } finally {
       locked.current = false;
       setBusy(false);

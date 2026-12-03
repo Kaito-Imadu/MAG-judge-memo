@@ -8,7 +8,7 @@ import JudgeSheet from '../components/JudgeSheet';
 import RankingModal from '../components/RankingModal';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, eFinalDecimals, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
@@ -81,7 +81,7 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActiv
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
-  const decimals = ds ? eFinalDecimals(ds.e) : (eJudgeCount <= 3 ? 2 : 3);
+  const decimals = E_FINAL_DECIMALS;
 
   return (
     <div
@@ -281,7 +281,7 @@ export default function TrialJudgePage() {
                     className={`px-2.5 py-1.5 rounded text-xs font-bold min-h-[36px] ${
                       listApparatus === a.code
                         ? 'bg-accent text-white'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200'
+                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
                     }`}>
                     {a.code}
                   </button>
@@ -298,14 +298,14 @@ export default function TrialJudgePage() {
               />
               {listQuery && (
                 <button onClick={() => setListQuery('')}
-                  className="px-2 py-1.5 min-h-[36px] text-xs text-gray-500 hover:text-gray-700 shrink-0">
+                  className="px-2 py-1.5 min-h-[36px] text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 shrink-0">
                   クリア
                 </button>
               )}
               <button onClick={() => { setShowListPanel(false); setShowRanking(true); }}
                 className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold min-h-[36px]
                            bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600
-                           text-gray-600 dark:text-gray-300 hover:bg-gray-200 shrink-0">
+                           text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 shrink-0">
                 <span>🏆</span>順位表
               </button>
               <button onClick={() => setShowListPanel(false)}
@@ -319,7 +319,11 @@ export default function TrialJudgePage() {
               }
             </div>
             <div className="flex-1 overflow-y-auto p-3">
-              {visibleListRows.length === 0 ? (
+              {/* スコアはパネルを開いてから読み込むため、読み込み前は空のサムネが登録順に並び、
+                  読み込み後に順位順へ並び替わってしまう。誤タップを防ぐため読み込み完了まで待つ */}
+              {!data ? (
+                <div role="status" className="text-center text-sm text-gray-400 py-8">読み込み中…</div>
+              ) : visibleListRows.length === 0 ? (
                 <div className="text-center text-sm text-gray-400 italic py-8">
                   {listQuery.trim() ? '該当する選手がいません' : '選手が登録されていません'}
                 </div>

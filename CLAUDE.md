@@ -43,7 +43,8 @@ src/
 ├── App.tsx               # ルーティング定義 (HashRouter)
 ├── index.css             # Tailwind エントリー + テーマ変数
 ├── pages/
-│   ├── EntryPage.tsx     # モード選択・セッション作成・過去セッション一覧
+│   ├── EntryPage.tsx     # モード選択・セッション作成・再開・過去セッション検索/絞り込み
+│   ├── EntryPage.css     # ホーム画面専用のスタイル（例外的にカスタムCSS）
 │   ├── TrialPage.tsx     # 試技会モード（選手一覧 + 順位バッジ + 種目ダッシュボード + SNS共有）
 │   ├── TrialJudgePage.tsx # 試技会 採点画面ラッパー
 │   ├── CompetitionPage.tsx # 大会モード（ローテ単位選手登録 + 団体バッジ + サムネ一覧）
@@ -53,10 +54,14 @@ src/
 │   ├── ScoreInputBar.tsx # Canvas下部の薄型2段デジタルスコア入力バー
 │   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキーポップアップ
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
+│   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
 │   ├── AddRotationModal.tsx # 大会モードのローテ一括登録（選手名+団体トグル）
+│   ├── EditRotationModal.tsx # ローテ編集（追加・削除・並べ替え・移入・団体名）
 │   └── SettingsModal.tsx # 全体設定モーダル
 ├── hooks/
-│   └── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
+│   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
+│   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
+│   └── useThemeColor.ts  # 画面ごとに theme-color meta（iOS ステータスバー色）を切替
 ├── db/
 │   └── database.ts       # Dexie DB定義 (sessions, memoRecords, rotations)
 ├── types/
@@ -66,10 +71,14 @@ src/
 │   └── deductions.ts     # E審判減点値 + ND定義
 └── utils/
     ├── scoreCalc.ts      # E決定 / 決定点 の計算ロジック
+    ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
+    ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
+    ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
     ├── exportSheet.ts    # PNG画像エクスポート（6種目合成）+ Web Share API 共有
-    └── exportRanking.ts  # ランキングPNGエクスポート（AA / 種目別 / 団体）
+    ├── exportRanking.ts  # ランキングPNGエクスポート（AA / 種目別 / 団体）
+    ├── exportStats.ts / charts.ts / stats.ts # 統計グラフの描画と集計
 ```
 
 ## DB スキーマ (Dexie v5)
@@ -103,7 +112,8 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 
 // DigitalScores: {
 //   d?, e: (number|undefined)[], nd?,
-//   bonus: boolean,                    // +0.1 加点フラグ
+//   bonus: boolean,                    // 加点フラグ
+//   bonusValue?: number,               // 加点値（未指定なら +0.1）
 //   eFinalManual?, finalManual?,       // 自動計算の手動上書き
 // }
 ```
@@ -128,14 +138,15 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 | 鉄棒（Horizontal Bar） | HB | なし |
 
 ## 採点構造
-決定点（Final Score）= Dスコア + E決定 − ND + 加点(+0.1)
+決定点（Final Score）= Dスコア + E決定 − ND + 加点
 - Dスコア = 難度値(DV) + 組み合わせ加点(CV) + エレメントグループ(EG)
 - Eスコア = 10.000 − 減点合計
-- E決定（`src/utils/scoreCalc.ts`）= E審判人数に応じた集計
-  - 1〜3人: 全員平均
-  - 4〜5人: 高低カット平均（最高1・最低1除外）
+- E決定（`src/utils/scoreCalc.ts`）= 入力済みのE点の件数に応じた集計（設定人数ではない）
+  - 1〜3件: 全員平均
+  - 4〜6件: 高低カット平均（最高1・最低1除外）
+  - 件数にかかわらず小数第3位で四捨五入・表示（`E_FINAL_DECIMALS`）
 - ND = 種目固有のニュートラルディダクション
-- 加点 = +0.1 のON/OFFトグル（あれば決定点に加算）
+- 加点 = ON/OFFトグル。既定は +0.1、⋯ から任意の値に変更可。あん馬には適用しない
 
 ## E審判の減点値
 | 区分 | 減点値 |
@@ -161,9 +172,9 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 1. iPad Landscape（横向き）メインレイアウト
 2. Canvas はメモ用、スコアはCanvas下部の `ScoreInputBar`（薄型2段）でデジタル入力
 3. タッチターゲット 44px 以上（競技中の素早い操作）
-4. ダークモード対応（`dark:` プレフィックス、class ベース切替）
+4. 配色は既定で白。設定「端末に合わせる」のときだけ `<html data-theme="dark">` でダーク（`dark:` は `@custom-variant` で data-theme に対応）。採点用紙は常に白地
 5. Apple Pencil のパームリジェクション対応（`pointerType` で pen/touch を分離）
-6. 数値入力は `ScoreNumpad`（専用テンキー）でセルタップ → ポップアップ。OK で次セルへフォーカス遷移
+6. 数値入力は `ScoreNumpad`（`<dialog>` の専用テンキー）でセルタップ → ポップアップ。押すたびに値を反映し、「閉じる」/背景タップで終了。既存値がある欄は最初の入力で置き換え。「.」キーあり（決定点は 1 の後に「.」で1点台、数字で10点台）
 
 ## カラーテーマ（`src/index.css` @theme）
 - Primary: `#1B4F72`（ダークブルー）
@@ -181,7 +192,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - `pressure` で筆圧による線太さ変更（1〜6px）
 - CSS: `touch-action: none; user-select: none;`（Canvas と親 div 両方に設定）
 - ペン色: 黒・赤・青（3色切替）、消しゴム・Undo/Redo・クリア
-- 保存: StrokeData（座標配列）を IndexedDB に保存（1秒デバウンス + 画面離脱時即時保存）
+- 保存: StrokeData（座標配列）を IndexedDB に保存（1.5秒デバウンス + 画面離脱・ページ移動・アプリ非表示時に即時保存。読み込み完了前は保存しない）
 
 ## PWA 設定
 - `vite.config.ts` で `VitePWA({ registerType: 'autoUpdate' })` を設定
@@ -195,7 +206,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - TypeScript strict モード
 - 関数コンポーネント + Hooks のみ
 - 状態管理: ローカル state + Dexie `useLiveQuery`
-- CSS: Tailwind ユーティリティクラスのみ（カスタムCSS最小限）
+- CSS: Tailwind ユーティリティクラスが基本（カスタムCSSは index.css の共通クラスと EntryPage.css のみ）
 - 日本語UIテキストはハードコード可（i18n不要）
 - コミット規約: `feat:` / `fix:` / `refactor:` / `style:` / `docs:` / `chore:`
 - **バージョン更新**: 変更をmergeするたびに `package.json` の `version` を更新すること。規模に応じてメジャー/マイナー/パッチを判断（新機能=マイナー、バグ修正=パッチ）
