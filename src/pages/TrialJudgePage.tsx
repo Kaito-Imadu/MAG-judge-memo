@@ -11,6 +11,7 @@ import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
+import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
 
@@ -31,9 +32,10 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
   const decimals = E_FINAL_DECIMALS;
+  const cardRef = useScrollToActive(isActive);
 
   return (
-    <div
+    <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
                   ${
         isActive

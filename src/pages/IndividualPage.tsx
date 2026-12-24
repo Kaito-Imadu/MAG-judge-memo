@@ -8,6 +8,7 @@ import MissingSession from '../components/MissingSession';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 
 // サムネイル描画用定数
@@ -28,8 +29,9 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, onClick, onDel
   onClick: () => void;
   onDelete: () => void;
 }) {
+  const cardRef = useScrollToActive(isActive);
   return (
-    <div
+    <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
                   ${
         isActive
@@ -41,7 +43,7 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, onClick, onDel
           width={THUMB_W} height={THUMB_H} />
       </button>
       <div className="flex items-center gap-1 w-full px-1">
-        <button onClick={onClick} className={`text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
+        <button onClick={onClick} className={`min-h-[44px] min-w-[44px] text-left text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
           #{page}
         </button>
         {hasMemoContent(rec) ? (
@@ -50,7 +52,7 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, onClick, onDel
           <span className="text-gray-400 text-[10px] ml-auto">未記入</span>
         )}
         <button onClick={onDelete}
-          className="text-danger text-[10px] font-bold px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20">
+          className="text-danger text-xs font-bold px-3 min-h-[44px] rounded hover:bg-red-50 dark:hover:bg-red-900/20">
           削除
         </button>
       </div>
@@ -105,6 +107,9 @@ export default function IndividualPage() {
       recs.sort((a, b) => a.pageNumber - b.pageNumber);
       setPageRecords(recs);
       setPageStateByApp(initStateFromRecords(recs));
+      // 最後に記入した種目から再開する
+      const latest = recs.filter(hasMemoContent).sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt))[0];
+      if (latest) setApparatus(latest.apparatus);
       if (s) setSession(s);
       setMissing(!s);
     })();
@@ -241,12 +246,12 @@ export default function IndividualPage() {
               </h3>
               <div className="flex items-center gap-2">
                 <button onClick={addPage}
-                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-accent text-white font-bold text-sm">
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm">
                   + ページ追加
                 </button>
                 {deletedPage?.apparatus === apparatus && (
                   <button onClick={undoDeletePage}
-                    className="px-4 py-1.5 min-h-[36px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
+                    className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
                                dark:bg-amber-900/30 dark:text-amber-300">
                     削除を取り消し
                   </button>
