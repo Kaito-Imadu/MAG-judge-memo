@@ -287,7 +287,11 @@ const STALE_POINTER_MS = 1500;
 // ペンを離してからこの時間は、指のジェスチャ（undo・消しゴム）を受け付けない
 const PEN_GESTURE_GUARD_MS = 800;
 
-function Stopwatch() {
+// ゆかの演技時間。60 秒と 70 秒に合図があり、70 秒を超えると ND になる（採点規則 第10.1条）
+const FX_WARNING_MS = 60_000;
+const FX_LIMIT_MS = 70_000;
+
+function Stopwatch({ apparatus }: { apparatus: Apparatus }) {
   const [elapsed, setElapsed] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(0);
@@ -312,6 +316,13 @@ function Stopwatch() {
   const minutes = Math.floor(stopwatchMs / 60000);
   const seconds = Math.floor(stopwatchMs / 1000) % 60;
   const tenths = Math.floor(stopwatchMs / 100) % 10;
+  const isFloor = apparatus === 'FX';
+  const color =
+    isFloor && stopwatchMs > FX_LIMIT_MS ? 'bg-red-600 border-red-600 text-white'
+    : isFloor && stopwatchMs >= FX_WARNING_MS ? 'bg-amber-300 border-amber-500 text-amber-950'
+    : stopwatchRunning ? 'bg-success/10 border-success text-success'
+    : stopwatchMs > 0 ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
+    : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100';
 
   return (
     <>
@@ -321,14 +332,10 @@ function Stopwatch() {
         aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
         className={`shrink-0 px-3 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[92px]
                     border transition-colors inline-flex items-center justify-center gap-2
-                    ${stopwatchRunning
-                      ? 'bg-success/10 border-success text-success'
-                      : stopwatchMs > 0
-                        ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
-                        : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100'}`}
+                    ${color}`}
       >
         {stopwatchRunning && (
-          <span className="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" aria-hidden />
+          <span className="inline-block w-2 h-2 rounded-full bg-current animate-pulse shrink-0" aria-hidden />
         )}
         <span>{minutes}:{String(seconds).padStart(2, '0')}.{tenths}</span>
       </button>
@@ -1633,7 +1640,7 @@ export default function JudgeSheet({
              }
            }}>
         {/* ストップウォッチ（左端・大きめ） */}
-        <Stopwatch key={recordId} />
+        <Stopwatch key={recordId} apparatus={apparatus} />
         <div className="w-px h-6 bg-gray-300 shrink-0" />
 
         {/* ペン（色＋太さをポップオーバーに集約） */}
