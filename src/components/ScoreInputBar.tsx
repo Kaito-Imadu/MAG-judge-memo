@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { DigitalScores, Apparatus } from '../types';
 import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import ScoreNumpad from './ScoreNumpad';
+import { loadJudgeSettings } from '../utils/settings';
 import type { LiveRank } from '../hooks/useSessionScores';
 
 interface Props {
@@ -47,6 +48,14 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
   const finalDisplay = finalAuto;
 
   const cellKey = (c: Editing) => `${c.kind}:${c.index ?? ''}`;
+
+  // テンキーを開いたまま続けて入力する順番。E決定は E1..EN が無いときだけ直接入力する
+  const flow: Editing[] = [
+    ...eArr.map((_, index): Editing => ({ kind: 'e', index })),
+    { kind: 'd' },
+    ...(directEFinalInput ? [{ kind: 'eFinal' } as const] : []),
+    { kind: 'nd' },
+  ];
 
   // 入力範囲: Eスコアは 0〜10、それ以外は 0以上のみ
   const cellRange = (c: Editing): { min: number; max?: number } => {
@@ -94,10 +103,14 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
   };
 
   // テンキーから値が変わるたびに親state へ反映（自動保存）。OK は押さなくて良い。
-  const onLiveChange = (v: number | undefined) => {
+  // E と D は 0.1 刻みなので、小数第1位まで入ったら次の空欄へ進む。すべて埋まっていれば動かない。
+  const onLiveChange = (v: number | undefined, complete: boolean) => {
     if (!editing) return;
-    const next = applyValue(editing, v);
-    onChange(next);
+    onChange(applyValue(editing, v));
+    if (!complete || (editing.kind !== 'e' && editing.kind !== 'd') || !loadJudgeSettings().autoAdvanceScore) return;
+    const at = flow.findIndex(c => cellKey(c) === cellKey(editing));
+    const nextEmpty = flow.slice(at + 1).find(c => cellValue(c) === undefined);
+    if (nextEmpty) setEditing(nextEmpty);
   };
 
   const toggleBonus = () => {
@@ -232,7 +245,11 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
       {editing && (
         <ScoreNumpad
-          key={cellKey(editing)}
+          cellKey={cellKey(editing)}
+          cells={flow.some(c => cellKey(c) === cellKey(editing))
+            ? flow.map(c => ({ key: cellKey(c), label: cellLabel(c), value: formatNatural(cellValue(c), 3) }))
+            : []}
+          onSelectCell={key => setEditing(flow.find(c => cellKey(c) === key) ?? null)}
           initial={cellValue(editing)}
           allowTwoDigitInteger={editing.kind === 'final'}
           label={cellLabel(editing)}

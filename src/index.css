@@ -86,6 +86,21 @@ html, body, #root {
   touch-action: manipulation;
 }
 .score-pad-key:active { background: #d3e4f1; }
+.score-pad-cell {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 2.75rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  border: 1px solid #cbd5e1;
+  border-radius: .5rem;
+  touch-action: manipulation;
+}
+.score-pad-cell[aria-current] { border-color: #2E86C1; background: #2E86C1; color: white; }
+:root[data-theme="dark"] .score-pad-cell:not([aria-current]) { border-color: #475569; }
 .score-pad-key.score-pad-done { background: #2E86C1; color: white; }
 .score-pad-key.score-pad-done:active { background: #1B4F72; }
 :root[data-theme="dark"] .score-pad-key:not(.score-pad-done) { background: #374151; color: #f1f5f9; }
