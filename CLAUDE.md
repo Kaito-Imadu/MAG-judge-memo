@@ -193,7 +193,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - `pressure` で筆圧による線太さ変更（1〜6px）
 - CSS: `touch-action: none; user-select: none;`（Canvas と親 div 両方に設定）
 - ペン色: 黒・赤・青（3色切替）、消しゴム・Undo/Redo・クリア
-- 保存: StrokeData（座標配列）を IndexedDB に保存（1.5秒デバウンス + 画面離脱・ページ移動・アプリ非表示時に即時保存。読み込み完了前は保存しない）
+- 保存: StrokeData（座標配列）を IndexedDB に保存（書き終わりから0.5秒、書き続けている間も3秒ごと + 画面離脱・ページ移動・アプリ非表示時に即時保存。読み込み完了前は保存しない）
 
 ## PWA 設定
 - `vite.config.ts` で `VitePWA({ registerType: 'prompt' })` を設定

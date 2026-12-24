@@ -59,7 +59,9 @@ const COLORS = [
   { value: '#2E86C1' },
 ];
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
-const SAVE_DEBOUNCE = 1500;
+const SAVE_DEBOUNCE = 500;
+// 書き続けている間も、最初の未保存の変更からこの時間が過ぎたら保存する
+const SAVE_MAX_WAIT = 3000;
 // 読み込みが速い通常のページ切替で白い画面が一瞬出ないよう、待ち表示はこの時間を過ぎてから出す
 const LOADING_MESSAGE_DELAY = 300;
 // 横線ハンドル定数
@@ -351,6 +353,7 @@ export default function JudgeSheet({
   const drawing = useRef(false);
   const activePointerId = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const unsavedSince = useRef<number | null>(null);
   const sizeRef = useRef({ w: 0, h: 0 });
   const prevRecordId = useRef<string>('');
   const loadedRecordId = useRef<string | null>(null);
@@ -382,7 +385,6 @@ export default function JudgeSheet({
       digitalAthleteNameInitialized.current = true;
       return;
     }
-    // 1500ms デバウンスで保存。
     saveRef.current();
   }, [digitalAthleteName]);
   const pendingDefaultHorizontalLine = useRef(false);
@@ -448,6 +450,7 @@ export default function JudgeSheet({
     // 書き込めないとき（未読込・保存抑止中）は保留中のタイマーを残し、未保存の変更があることを示し続ける
     if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    unsavedSince.current = null;
     const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
@@ -500,6 +503,9 @@ export default function JudgeSheet({
       const a = apparatus;
       const an = athleteName;
       const pn = pageNumber;
+      const now = performance.now();
+      unsavedSince.current ??= now;
+      const delay = Math.max(0, Math.min(SAVE_DEBOUNCE, unsavedSince.current + SAVE_MAX_WAIT - now));
       saveTimer.current = setTimeout(() => {
         if (suppressSaveRef.current) return;
         flushSave(
@@ -508,7 +514,7 @@ export default function JudgeSheet({
           digitalScoresRef.current,
           digitalAthleteNameRef.current,
         );
-      }, SAVE_DEBOUNCE);
+      }, delay);
     };
   }, [recordId, apparatus, athleteName, pageNumber, flushSave]);
 
@@ -662,6 +668,7 @@ export default function JudgeSheet({
       if (suppressSaveRef.current) {
         // 削除/リナンバリング中: 保留中の保存タイマーだけキャンセルし、書き戻しはしない
         if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+        unsavedSince.current = null;
       } else {
         flushSave(
           prevRecordId.current, strokes.current,
