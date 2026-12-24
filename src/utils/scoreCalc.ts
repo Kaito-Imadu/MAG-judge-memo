@@ -4,7 +4,8 @@ import type { DigitalScores, Apparatus } from '../types';
 // 入力済みの E 点の件数で判定する（設定人数ではない）
 // 1〜3件: 全員平均
 // 4〜6件: 高低カット平均（最高1・最低1を除外して残りを平均）
-// 件数に関わらず小数第3位までで四捨五入する（eFinalDecimals）
+// 件数に関わらず小数第4位以下は切り捨てて小数第3位までにする
+// （採点規則 2025-2028 第6.2条: 例 8.7 / 8.7 / 8.6 → 8.666。四捨五入の 8.667 にはならない）
 // それ以上は将来拡張用に7-10人=2/2カット相当の規則も入れておく
 export function calcEFinal(eScores: (number | undefined)[]): number | undefined {
   const valid = eScores.filter((v): v is number => typeof v === 'number');
@@ -21,7 +22,7 @@ export function calcEFinal(eScores: (number | undefined)[]): number | undefined 
     trimmed = sorted.slice(2, -2);
   }
   if (trimmed.length === 0) return undefined;
-  return roundN(avg(trimmed), eFinalDecimals(eScores));
+  return truncN(avg(trimmed), eFinalDecimals(eScores));
 }
 
 // E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで。
@@ -129,4 +130,10 @@ function avg(xs: number[]): number {
 function roundN(x: number, n: number): number {
   const f = Math.pow(10, n);
   return Math.round(x * f + 1e-6) / f;
+}
+
+// 切り捨て。9.0 が 8.9999999… になって 8.999 と表示されるのを防ぐため、同じ微小量を足してから切り捨てる
+function truncN(x: number, n: number): number {
+  const f = Math.pow(10, n);
+  return Math.floor(x * f + 1e-6) / f;
 }

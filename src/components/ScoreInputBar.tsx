@@ -126,7 +126,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     </button>
   );
 
-  // E決定の表示桁数は入力人数・手動入力に関わらず常に小数第3位まで（計算も第3位で四捨五入）
+  // E決定の表示桁数は入力人数・手動入力に関わらず常に小数第3位まで（計算は第4位以下を切り捨て）
   const decimals = E_FINAL_DECIMALS;
 
   return (
