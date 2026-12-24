@@ -71,6 +71,40 @@ const HLINE_LEFT_MARGIN = 10;    // 左ハンドルのX座標
 const HLINE_OFFSET_Y = 40;       // 2本目以降のずらし幅
 
 interface HLine { y: number; right: number }
+interface Size { w: number; h: number }
+
+// 用紙の大きさがこの割合以内の違いなら、拡大縮小せずそのまま表示する
+const PAPER_TOLERANCE = 0.05;
+
+// 手書きと横線が収まる右下の座標
+function inkExtent(strokes: Stroke[], lines: HLine[]): Size {
+  let w = 0, h = 0;
+  for (const s of strokes) {
+    for (const p of s.points) {
+      if (p.x > w) w = p.x;
+      if (p.y > h) h = p.y;
+    }
+  }
+  for (const l of lines) {
+    w = Math.max(w, l.right);
+    h = Math.max(h, l.y);
+  }
+  return { w, h };
+}
+
+// 書いたときの用紙を今の画面に収める倍率
+function fitPaper(paper: Size, screen: Size, extent: Size): number {
+  const scale = Math.min(screen.w / paper.w, screen.h / paper.h);
+  const inkFits = extent.w <= screen.w && extent.h <= screen.h;
+  return inkFits && Math.abs(scale - 1) <= PAPER_TOLERANCE ? 1 : scale;
+}
+
+function clearCanvas(c: CanvasRenderingContext2D) {
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  c.restore();
+}
 
 // 跳馬画像設定の永続化キー
 const VT_IMG_FLIP_KEY = 'vt-image-flip';
@@ -356,7 +390,12 @@ export default function JudgeSheet({
   const activePointerId = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unsavedSince = useRef<number | null>(null);
-  const sizeRef = useRef({ w: 0, h: 0 });
+  // 用紙座標での表示範囲。画面のpx を viewScale で割ったもの
+  const sizeRef = useRef<Size>({ w: 0, h: 0 });
+  // 手書きがある記録の用紙の大きさ。向きや端末が違っても、この大きさを画面に収めて表示する
+  const paperRef = useRef<Size | null>(null);
+  const viewScale = useRef(1);
+  const layoutRef = useRef<() => void>(() => {});
   const prevRecordId = useRef<string>('');
   const loadedRecordId = useRef<string | null>(null);
   // 読み込み時にレコードが存在しなかったか（開いただけのページを保存しないための判定）
@@ -436,6 +475,18 @@ export default function JudgeSheet({
     return cv.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
   }, []);
 
+  // 保存・共有に使う用紙の大きさ。元の用紙の外に書き足した分だけ広げる
+  const measurePaper = useCallback((data: Stroke[], lines: HLine[]): Size => {
+    if (data.length === 0 && lines.length === 0) {
+      paperRef.current = null;
+      return { ...sizeRef.current };
+    }
+    const base = paperRef.current ?? sizeRef.current;
+    const extent = inkExtent(data, lines);
+    paperRef.current = { w: Math.max(base.w, extent.w), h: Math.max(base.h, extent.h) };
+    return { ...paperRef.current };
+  }, []);
+
   // --- 即時保存 ---
   // 注意: recordId 変更時に前の種目を保存する際、apparatus props は既に新しい値に
   // なっている可能性がある。そのため保存に必要な情報は全て引数で受け取る。
@@ -453,7 +504,6 @@ export default function JudgeSheet({
     if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     unsavedSince.current = null;
-    const { w, h } = sizeRef.current;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
     // 開いただけで何も書いていない新規ページは保存しない（空レコードを増やさない）
@@ -463,6 +513,7 @@ export default function JudgeSheet({
       return lastWrite.current ?? Promise.resolve();
     }
     loadedMissing.current = false;
+    const { w, h } = measurePaper(data, linesToSave);
     const write = db.memoRecords.put({
       id,
       sessionId,
@@ -492,7 +543,7 @@ export default function JudgeSheet({
       },
     );
     return write;
-  }, [sessionId]);
+  }, [sessionId, measurePaper]);
 
   // --- デバウンス保存 ---
   const saveRef = useRef<() => void>(() => {});
@@ -649,19 +700,20 @@ export default function JudgeSheet({
   // === Static Canvas 全再描画 ===
   const redrawStatic = useCallback(() => {
     const c = getStaticCtx();
-    const cv = staticCanvasRef.current;
-    if (!c || !cv) return;
-    c.clearRect(0, 0, cv.width, cv.height);
+    if (!c) return;
+    clearCanvas(c);
     drawTemplate();
     for (const s of strokes.current) drawSmoothStroke(c, s);
   }, [getStaticCtx, drawTemplate]);
 
+  // 描画関数を ref 化し、レイアウトと Pointer Events の useEffect 依存を安定化
+  const redrawStaticRef = useRef(redrawStatic);
+  useEffect(() => { redrawStaticRef.current = redrawStatic; }, [redrawStatic]);
+
   // === Active Canvas クリア ===
   const clearActive = useCallback(() => {
     const c = getActiveCtx();
-    const cv = activeCanvasRef.current;
-    if (!c || !cv) return;
-    c.clearRect(0, 0, cv.width, cv.height);
+    if (c) clearCanvas(c);
   }, [getActiveCtx]);
 
   // --- recordId変更時: 前を保存 → 新を復元 ---
@@ -696,6 +748,7 @@ export default function JudgeSheet({
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
+      paperRef.current = saved?.canvasW && saved.canvasH ? { w: saved.canvasW, h: saved.canvasH } : null;
       // デジタルスコアの読み込み（人数差を吸収）
       const loadedScores = saved?.digitalScores;
       const scores = loadedScores ? { ...loadedScores, e: loadedScores.e.slice(0, eJudgeCount) } : emptyScores(eJudgeCount);
@@ -719,17 +772,10 @@ export default function JudgeSheet({
       pendingDefaultHorizontalLine.current = isFreshPage
         && apparatus !== 'VT'
         && settingsRef.current.autoHorizontalLine;
-      if (pendingDefaultHorizontalLine.current && sizeRef.current.w > 0 && sizeRef.current.h > 0) {
-        horizontalLines.current = createDefaultHorizontalLines();
-        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
-        pendingDefaultHorizontalLine.current = false;
-        saveRef.current();
-      }
       spatialGrid.current = rebuildGrid(strokes.current);
       undoStack.current = [];
       redoStack.current = [];
-      redrawStatic();
-      clearActive();
+      layoutRef.current();
       setLoadState({ id: recordId, failed: false });
       // 同じ recordId に戻ってきたとき、前回の「遅かった」記録で待ち表示が一瞬出ないようにする
       setSlowLoadId(null);
@@ -750,17 +796,25 @@ export default function JudgeSheet({
     return () => window.clearTimeout(timer);
   }, [recordId]);
 
-  // === resize: 両Canvas を同期 ===
+  // === 両Canvas の大きさと倍率を画面に合わせる（リサイズ時と読み込み時） ===
   useEffect(() => {
     const wrap = wrapRef.current;
     const staticCv = staticCanvasRef.current;
     const activeCv = activeCanvasRef.current;
     if (!staticCv || !activeCv || !wrap) return;
 
-    const resize = () => {
+    const layout = () => {
       const rect = wrap.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const dpr = window.devicePixelRatio || 1;
-      sizeRef.current = { w: rect.width, h: rect.height };
+      const screen = { w: rect.width, h: rect.height };
+      const hasInk = strokes.current.length > 0 || horizontalLines.current.length > 0;
+      if (hasInk) paperRef.current ??= { ...sizeRef.current };
+      const scale = hasInk && paperRef.current
+        ? fitPaper(paperRef.current, screen, inkExtent(strokes.current, horizontalLines.current))
+        : 1;
+      viewScale.current = scale;
+      sizeRef.current = { w: screen.w / scale, h: screen.h / scale };
 
       for (const cv of [staticCv, activeCv]) {
         cv.width = rect.width * dpr;
@@ -768,22 +822,22 @@ export default function JudgeSheet({
       }
       // scale は getContext ごとにセットが必要
       const sc = staticCv.getContext('2d');
-      if (sc) sc.scale(dpr, dpr);
+      if (sc) sc.scale(dpr * scale, dpr * scale);
       const ac = activeCv.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
-      if (ac) ac.scale(dpr, dpr);
+      if (ac) ac.scale(dpr * scale, dpr * scale);
 
-      redrawStatic();
       if (pendingDefaultHorizontalLine.current) {
         horizontalLines.current = createDefaultHorizontalLines();
         defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
-        redrawStatic();
         saveRef.current();
         setTick(t => t + 1);
       }
+      redrawStaticRef.current();
     };
-    resize();
-    const ro = new ResizeObserver(resize);
+    layoutRef.current = layout;
+    layout();
+    const ro = new ResizeObserver(layout);
     ro.observe(wrap);
     return () => ro.disconnect();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -791,9 +845,7 @@ export default function JudgeSheet({
 
   useEffect(() => { redrawStatic(); }, [redrawStatic]);
 
-  // redrawStatic / clearActive を ref 化し、Pointer Events の useEffect 依存を安定化
-  const redrawStaticRef = useRef(redrawStatic);
-  useEffect(() => { redrawStaticRef.current = redrawStatic; }, [redrawStatic]);
+  // clearActive などを ref 化し、Pointer Events の useEffect 依存を安定化
   const clearActiveRef = useRef(clearActive);
   useEffect(() => { clearActiveRef.current = clearActive; }, [clearActive]);
   const getStaticCtxRef = useRef(getStaticCtx);
@@ -833,7 +885,7 @@ export default function JudgeSheet({
     };
 
     const getPos = (e: PointerEvent, r = activeCv.getBoundingClientRect()): Point => {
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
+      return { x: (e.clientX - r.left) / viewScale.current, y: (e.clientY - r.top) / viewScale.current };
     };
 
     // FIX: iPad PWA でポインターが「迷子」になるのを防ぐため、保持中の pointer capture を確実に解放する
@@ -888,8 +940,8 @@ export default function JudgeSheet({
     // 消しゴムカーソル: Active Canvas に円を描画して消去範囲を可視化
     const drawEraserCursor = (p: Point) => {
       const ac = getActiveCtxRef.current();
-      if (!ac || !activeCv) return;
-      ac.clearRect(0, 0, activeCv.width, activeCv.height);
+      if (!ac) return;
+      clearCanvas(ac);
       ac.beginPath();
       ac.arc(p.x, p.y, ERASER_WIDTH, 0, Math.PI * 2);
       ac.strokeStyle = '#000000';
@@ -916,10 +968,11 @@ export default function JudgeSheet({
 
       // 横線ハンドル判定（タッチでも操作可能、消しゴムモード時はタップで削除）
       if (horizontalLines.current.length > 0) {
+        const hitRadius = HLINE_HANDLE_HIT / Math.min(1, viewScale.current);
         for (let i = 0; i < horizontalLines.current.length; i++) {
           const hl = horizontalLines.current[i];
-          const onLeft = Math.hypot(p.x - HLINE_LEFT_MARGIN, p.y - hl.y) < HLINE_HANDLE_HIT;
-          const onRight = Math.hypot(p.x - hl.right, p.y - hl.y) < HLINE_HANDLE_HIT;
+          const onLeft = Math.hypot(p.x - HLINE_LEFT_MARGIN, p.y - hl.y) < hitRadius;
+          const onRight = Math.hypot(p.x - hl.right, p.y - hl.y) < hitRadius;
           if (!onLeft && !onRight) continue;
 
           e.preventDefault();
@@ -1339,7 +1392,7 @@ export default function JudgeSheet({
     setSharing(true);
     setShowMoreMenu(false);
     try {
-      const { w, h } = sizeRef.current;
+      const { w, h } = measurePaper(strokes.current, horizontalLines.current);
       const displayName = digitalAthleteNameRef.current || athleteName || '—';
       const blob = await exportCurrentSheetBlob({
         apparatus,
