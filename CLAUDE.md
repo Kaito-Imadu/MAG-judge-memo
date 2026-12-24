@@ -74,6 +74,7 @@ src/
     ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
+    ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
     ├── exportSheet.ts    # PNG画像エクスポート（6種目合成）+ Web Share API 共有
@@ -195,10 +196,10 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - 保存: StrokeData（座標配列）を IndexedDB に保存（1.5秒デバウンス + 画面離脱・ページ移動・アプリ非表示時に即時保存。読み込み完了前は保存しない）
 
 ## PWA 設定
-- `vite.config.ts` で `VitePWA({ registerType: 'autoUpdate' })` を設定
+- `vite.config.ts` で `VitePWA({ registerType: 'prompt' })` を設定
 - Workbox: 静的アセット precache + Google Fonts CacheFirst キャッシュ
 - `index.html`: Apple メタタグ（`apple-mobile-web-app-capable`, `black-translucent`, `apple-touch-icon`）
-- `src/main.tsx`: `registerSW()` で Service Worker 自動登録・自動更新
+- `src/utils/appUpdate.ts`: Service Worker の登録と更新。新しい版は裏で取得し、ホーム画面にいるときだけ切り替える（採点中に再読み込みするとタイマーと書きかけの線が消えるため）
 - アイコン: `public/icon-192x192.png`, `public/icon-512x512.png`（`scripts/generate-icons.mjs` で生成）
 - マニフェスト: `display: standalone`, `orientation: landscape`
 

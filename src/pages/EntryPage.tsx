@@ -8,6 +8,7 @@ import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
+import { applyAppUpdate, useAppUpdateReady } from '../utils/appUpdate';
 import './EntryPage.css';
 
 type Mode = Session['mode'];
@@ -19,6 +20,7 @@ const MODES: { mode: Mode; label: string; description: string }[] = [
 ];
 
 const MODE_NAMES = { trial: '試技会', competition: '大会', individual: '個別' };
+const UPDATE_DELAY_MS = 1000;
 const LAST_SESSION_KEY = 'mag.last-opened-session';
 
 function sessionDetails(session: Session) {
@@ -61,6 +63,16 @@ export default function EntryPage() {
     dialog?.showModal();
     return () => dialog?.close();
   }, [showModal]);
+
+  // 新しい版は、入力途中のものが無いホーム画面でだけ自動で切り替える
+  const updateReady = useAppUpdateReady();
+  const idle = !showModal && !showSettings && !editingId && !search && !creating;
+  useEffect(() => {
+    if (!updateReady || !idle) return;
+    // 採点画面から戻った直後の保存が終わるのを待つ
+    const timer = window.setTimeout(applyAppUpdate, UPDATE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [updateReady, idle]);
 
   const createSession = async () => {
     if (!showModal || creating) return;

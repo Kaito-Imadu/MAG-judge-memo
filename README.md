@@ -42,7 +42,7 @@ iPad + Apple Pencil での利用に最適化した PWA。完全オフライン�
 - 初回アクセス時に Service Worker が全ての静的アセット（HTML/CSS/JS/画像）と Google Fonts をキャッシュ
 - 2回目以降はネットワーク接続なしで完全に動作
 - 採点データはすべて端末内の IndexedDB に保存されるため、サーバー通信は一切不要
-- アプリが更新された場合、次回オンライン時に自動で最新版に更新（`registerType: 'autoUpdate'`）
+- アプリが更新された場合、オンライン時に新しい版を裏で取得し、ホーム画面に戻ったときに自動で切り替え（採点中は切り替えない）
 
 ---
 
@@ -178,7 +178,7 @@ E 審判の減点区分（参考）:
 | ルーティング | React Router v7（HashRouter — GitHub Pages SPA 対応） |
 | 手書き入力 | HTML5 Canvas 2層構造 + Pointer Events API + `getCoalescedEvents()` + `desynchronized` |
 | 消去ヒット判定 | 独自空間インデックス（グリッドセル 40px）で O(1) 近似探索 |
-| PWA | vite-plugin-pwa（Workbox ベース、`autoUpdate`） |
+| PWA | vite-plugin-pwa（Workbox ベース、切り替えはホーム画面でのみ） |
 | デプロイ | GitHub Pages（GitHub Actions による自動デプロイ） |
 
 ### 描画パイプラインの工夫
