@@ -26,7 +26,8 @@ const LAST_SESSION_KEY = 'mag.last-opened-session';
 
 function sessionDetails(session: Session) {
   const apparatus = session.apparatus ? APPARATUS_MAP[session.apparatus] : undefined;
-  const panel = session.judgeMode === 'D' ? 'D審判' : `${session.judgeMode}審判（E${session.eJudgeCount}人）`;
+  const panel = session.judgeMode === 'D' ? 'D審判'
+    : `${session.judgeMode}審判（${session.eJudgeCount ? `E${session.eJudgeCount}人` : 'E決定のみ'}）`;
   return [MODE_NAMES[session.mode], apparatus?.name, panel, new Date(session.date).toLocaleDateString('ja-JP')]
     .filter(Boolean).join(' / ');
 }
@@ -75,6 +76,12 @@ export default function EntryPage() {
     const timer = window.setTimeout(applyAppUpdate, UPDATE_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [updateReady, idle]);
+
+  const openCreate = (mode: Mode) => {
+    // 「なし」を選べるのは個別モードだけ
+    if (mode !== 'individual' && eJudgeCount === 0) setEJudgeCount(4);
+    setShowModal(mode);
+  };
 
   const createSession = async () => {
     if (!showModal || creating) return;
@@ -170,7 +177,7 @@ export default function EntryPage() {
           <h2 id="mode-title">新しいセッション</h2>
           <div className="memo-modes">
             {MODES.map(({ mode, label, description }) => (
-              <button key={mode} className={`memo-mode memo-mode-${mode}`} onClick={() => setShowModal(mode)}>
+              <button key={mode} className={`memo-mode memo-mode-${mode}`} onClick={() => openCreate(mode)}>
                 <span aria-hidden="true" className="memo-symbol"><i /><i /><i /></span>
                 <span className="memo-mode-copy"><strong>{label}モード</strong><small>{description}</small></span>
                 <span aria-hidden="true" className="memo-arrow">↗</span>
@@ -252,7 +259,6 @@ export default function EntryPage() {
               <input value={sessionName} onChange={event => setSessionName(event.target.value)} />
             </label>
             {showModal !== 'individual' && (
-              <>
                 <fieldset><legend>審判</legend><div className="memo-options">
                   {(['D', 'E', 'D/E'] as const).map(mode => (
                     <button key={mode} aria-pressed={judgeMode === mode} onClick={() => setJudgeMode(mode)}>
@@ -260,13 +266,17 @@ export default function EntryPage() {
                     </button>
                   ))}
                 </div></fieldset>
-                <fieldset><legend>E審判人数</legend><div className="memo-options memo-six">
-                  {[1, 2, 3, 4, 5, 6].map(n => (
-                    <button key={n} aria-label={`${n}人`} aria-pressed={eJudgeCount === n} onClick={() => setEJudgeCount(n)}>{n}</button>
-                  ))}
-                </div></fieldset>
-              </>
             )}
+            <fieldset><legend>E審判人数</legend><div className="memo-options memo-six">
+              {[1, 2, 3, 4, 5, 6].map(n => (
+                <button key={n} aria-label={`${n}人`} aria-pressed={eJudgeCount === n} onClick={() => setEJudgeCount(n)}>{n}</button>
+              ))}
+              {showModal === 'individual' && (
+                <button className="memo-option-wide" aria-pressed={eJudgeCount === 0} onClick={() => setEJudgeCount(0)}>
+                  なし（E決定だけを入力）
+                </button>
+              )}
+            </div></fieldset>
             {showModal === 'competition' && (
               <>
                 <fieldset><legend>種目</legend><div className="memo-options">
