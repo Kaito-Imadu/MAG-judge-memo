@@ -343,7 +343,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
       onClick={() => { if (!edited) onClose(); }}
     >
       <div
-        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-full flex flex-col overflow-hidden"
+        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-xl max-h-full flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
@@ -363,74 +363,46 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
               <button
                 onClick={() => insertRowAt(0)}
                 disabled={rows.length >= MAX_ATHLETES}
-                className="w-full py-0.5 text-[10px] text-gray-400 hover:text-accent
+                className="w-full min-h-[44px] rounded-lg text-sm font-bold text-accent hover:bg-accent/10
                            disabled:opacity-30 disabled:cursor-not-allowed"
-                title="ここに挿入"
               >
-                ＋ ここに挿入
+                ＋ 先頭に選手を追加
               </button>
               {rows.map((r, idx) => (
-                <div key={r.rid}>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-gray-400 font-mono w-6 text-right">{idx + 1}.</span>
-                    <input
-                      value={r.name}
-                      onChange={e => updateRowName(r.rid, e.target.value)}
-                      placeholder="選手名"
-                      className="flex-1 min-w-0 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-2 text-sm
-                                 bg-white dark:bg-gray-700 dark:text-gray-100
-                                 focus:outline-none focus:border-accent"
-                    />
-                    {r.sourceLabel && (
-                      <span className="text-[10px] font-bold text-primary dark:text-accent px-1.5 py-0.5 rounded bg-primary/10 dark:bg-accent/10 shrink-0"
-                            title={`移入元: ${r.sourceLabel}`}>
-                        移入
-                      </span>
-                    )}
-                    {r.hasContent && (
-                      <span className="text-[10px] font-bold text-accent px-1.5 py-0.5 rounded bg-accent/10 shrink-0">採点済</span>
-                    )}
-                    <div className="flex flex-col gap-0.5 shrink-0">
-                      <button
-                        onClick={() => moveRow(r.rid, -1)}
-                        disabled={idx === 0}
-                        className="min-w-[28px] h-[20px] flex items-center justify-center rounded text-xs
-                                   text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700
-                                   disabled:opacity-20 disabled:cursor-not-allowed"
-                        title="上へ"
-                      >
-                        ▲
+                <div key={r.rid} className="flex items-center gap-1.5">
+                  <span className="text-xs text-gray-400 font-mono w-6 text-right">{idx + 1}.</span>
+                  <input
+                    value={r.name}
+                    onChange={e => updateRowName(r.rid, e.target.value)}
+                    placeholder="選手名"
+                    className="flex-1 min-w-0 border border-gray-300 dark:border-gray-600 rounded-lg px-3 min-h-[44px] text-sm
+                               bg-white dark:bg-gray-700 dark:text-gray-100
+                               focus:outline-none focus:border-accent"
+                  />
+                  {r.sourceLabel && (
+                    <span className="text-[10px] font-bold text-primary dark:text-accent px-1.5 py-0.5 rounded bg-primary/10 dark:bg-accent/10 shrink-0"
+                          title={`移入元: ${r.sourceLabel}`}>
+                      移入
+                    </span>
+                  )}
+                  {r.hasContent && (
+                    <span className="text-[10px] font-bold text-accent px-1.5 py-0.5 rounded bg-accent/10 shrink-0">採点済</span>
+                  )}
+                  <div className="flex shrink-0">
+                    {[
+                      { label: '▲', title: '上へ', disabled: idx === 0, onClick: () => moveRow(r.rid, -1) },
+                      { label: '▼', title: '下へ', disabled: idx === rows.length - 1, onClick: () => moveRow(r.rid, 1) },
+                      { label: '＋', title: 'この下に選手を追加', disabled: rows.length >= MAX_ATHLETES, onClick: () => insertRowAt(idx + 1) },
+                      { label: '×', title: '削除', disabled: rows.length <= MIN_ATHLETES, onClick: () => removeRow(r.rid) },
+                    ].map(({ label, title, disabled, onClick }) => (
+                      <button key={title} title={title} aria-label={title} disabled={disabled} onClick={onClick}
+                        className={`h-11 w-11 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700
+                                    disabled:opacity-20 disabled:cursor-not-allowed ${
+                                      title === '削除' ? 'text-danger' : 'text-gray-500 dark:text-gray-300'}`}>
+                        {label}
                       </button>
-                      <button
-                        onClick={() => moveRow(r.rid, 1)}
-                        disabled={idx === rows.length - 1}
-                        className="min-w-[28px] h-[20px] flex items-center justify-center rounded text-xs
-                                   text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700
-                                   disabled:opacity-20 disabled:cursor-not-allowed"
-                        title="下へ"
-                      >
-                        ▼
-                      </button>
-                    </div>
-                    <button
-                      onClick={() => removeRow(r.rid)}
-                      disabled={rows.length <= MIN_ATHLETES}
-                      className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-md shrink-0
-                                 text-danger hover:bg-danger/10 disabled:opacity-30 disabled:cursor-not-allowed"
-                      title="削除"
-                    >
-                      ×
-                    </button>
+                    ))}
                   </div>
-                  <button
-                    onClick={() => insertRowAt(idx + 1)}
-                    disabled={rows.length >= MAX_ATHLETES}
-                    className="w-full py-0.5 text-[10px] text-gray-400 hover:text-accent
-                               disabled:opacity-30 disabled:cursor-not-allowed"
-                    title="ここに挿入"
-                  >
-                    ＋ ここに挿入
-                  </button>
                 </div>
               ))}
             </div>
@@ -461,7 +433,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
                         key={c.recordId}
                         onClick={() => addImported(c)}
                         disabled={rows.length >= MAX_ATHLETES}
-                        className="w-full flex items-center gap-2 px-2 py-2 text-sm text-left rounded
+                        className="w-full min-h-[44px] flex items-center gap-2 px-2 py-2 text-sm text-left rounded
                                    bg-gray-50 dark:bg-gray-700 hover:bg-accent/10 dark:hover:bg-accent/20
                                    disabled:opacity-40 disabled:cursor-not-allowed"
                       >
