@@ -17,11 +17,15 @@ import { useThemeColor } from '../hooks/useThemeColor';
 interface Point { x: number; y: number }
 interface Stroke { points: Point[]; color: string; width: number }
 
-// 操作履歴: 描画追加 / 消去（単発・スクラブ共通） / 全消去 を可逆に扱う
+// 操作履歴: 描画追加 / 消去（なぞり1回ぶん） / 全消去 / 横線の追加・削除・移動 を可逆に扱う
 type UndoOp =
   | { type: 'add'; stroke: Stroke }
-  | { type: 'erase'; items: Array<{ stroke: Stroke; index: number }> }
-  | { type: 'clear'; strokes: Stroke[]; lines: HLine[] };
+  // items は消した順。index はその時点での位置
+  | { type: 'erase'; items: ErasedStroke[] }
+  | { type: 'clear'; strokes: Stroke[]; lines: HLine[] }
+  | { type: 'lines'; before: HLine[]; after: HLine[] };
+
+interface ErasedStroke { stroke: Stroke; index: number }
 
 export interface JudgeSheetHandle { flush: () => Promise<void> }
 
@@ -72,6 +76,8 @@ const HLINE_OFFSET_Y = 40;       // 2本目以降のずらし幅
 
 interface HLine { y: number; right: number }
 interface Size { w: number; h: number }
+
+const copyLines = (lines: HLine[]) => lines.map(l => ({ ...l }));
 
 // 用紙の大きさがこの割合以内の違いなら、拡大縮小せずそのまま表示する
 const PAPER_TOLERANCE = 0.05;
@@ -135,14 +141,22 @@ function gridKey(gx: number, gy: number): string {
 
 function insertStroke(grid: SpatialGrid, idx: number, stroke: Stroke) {
   const cs = grid.cellSize;
-  for (const p of stroke.points) {
-    const gx = Math.floor(p.x / cs);
-    const gy = Math.floor(p.y / cs);
-    const key = gridKey(gx, gy);
+  const add = (x: number, y: number) => {
+    const key = gridKey(Math.floor(x / cs), Math.floor(y / cs));
     let set = grid.cells.get(key);
     if (!set) { set = new Set(); grid.cells.set(key, set); }
     set.add(idx);
-  }
+  };
+  stroke.points.forEach((p, i) => {
+    add(p.x, p.y);
+    if (i === 0) return;
+    // 素早く引いた線は点の間隔が広い。間のセルにも登録しないと途中を消せない
+    const prev = stroke.points[i - 1];
+    const steps = Math.ceil(Math.hypot(p.x - prev.x, p.y - prev.y) / cs);
+    for (let k = 1; k < steps; k++) {
+      add(prev.x + (p.x - prev.x) * k / steps, prev.y + (p.y - prev.y) * k / steps);
+    }
+  });
 }
 
 function rebuildGrid(strokes: Stroke[]): SpatialGrid {
@@ -375,6 +389,12 @@ export default function JudgeSheet({
   const undoStack = useRef<UndoOp[]>([]);
   const redoStack = useRef<UndoOp[]>([]);
   const horizontalLines = useRef<HLine[]>([]);
+  // 消しゴムでなぞっている間に消した線。離したときに1回ぶんの履歴にまとめる
+  const eraseBatch = useRef<ErasedStroke[]>([]);
+  // 横線のドラッグを始めたときの状態
+  const linesBeforeDrag = useRef<HLine[] | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   // デジタルスコアは React state で管理（手動入力ペース → 高頻度ではない）
   const [digitalScores, setDigitalScores] = useState<DigitalScores>(() => emptyScores(eJudgeCount));
   const digitalScoresRef = useRef<DigitalScores>(digitalScores);
@@ -775,6 +795,9 @@ export default function JudgeSheet({
       spatialGrid.current = rebuildGrid(strokes.current);
       undoStack.current = [];
       redoStack.current = [];
+      eraseBatch.current = [];
+      setCanUndo(false);
+      setCanRedo(false);
       layoutRef.current();
       setLoadState({ id: recordId, failed: false });
       // 同じ recordId に戻ってきたとき、前回の「遅かった」記録で待ち表示が一瞬出ないようにする
@@ -853,6 +876,29 @@ export default function JudgeSheet({
   const getActiveCtxRef = useRef(getActiveCtx);
   useEffect(() => { getActiveCtxRef.current = getActiveCtx; }, [getActiveCtx]);
 
+  // --- 操作履歴 ---
+  const syncHistory = useCallback(() => {
+    setCanUndo(undoStack.current.length > 0);
+    setCanRedo(redoStack.current.length > 0);
+  }, []);
+  const pushHistory = useCallback((op: UndoOp) => {
+    undoStack.current.push(op);
+    redoStack.current = [];
+    syncHistory();
+  }, [syncHistory]);
+  const commitErase = useCallback(() => {
+    if (eraseBatch.current.length === 0) return;
+    const items = eraseBatch.current;
+    eraseBatch.current = [];
+    pushHistory({ type: 'erase', items });
+  }, [pushHistory]);
+  const commitLines = useCallback((before: HLine[]) => {
+    const after = copyLines(horizontalLines.current);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    pushHistory({ type: 'lines', before, after });
+    saveRef.current();
+  }, [pushHistory]);
+
   // 最後の線を消した直後やアプリを隠した時も、保留中の変更を現在のレコードに書き込む。
   const flushPendingSave = useCallback(() => {
     if (!saveTimer.current && failedWriteId.current !== prevRecordId.current) {
@@ -869,7 +915,7 @@ export default function JudgeSheet({
   }, [flushPendingSave]);
 
   // ========== ネイティブ Pointer Events（2層Canvas版・安定化） ==========
-  // 描画中にリスナーが再登録されないよう、依存は安定した flushPendingSave のみ（sessionId が変わらない限り不変）。
+  // 描画中にリスナーが再登録されないよう、依存は安定したコールバックだけにする（sessionId が変わらない限り不変）。
   // それ以外の最新の関数は ref 経由で参照する。
   useEffect(() => {
     const activeCv = activeCanvasRef.current;
@@ -896,7 +942,18 @@ export default function JudgeSheet({
       } catch { /* ignore */ }
     };
 
+    const finishLineDrag = () => {
+      releaseCapture(activePointerId.current);
+      draggingLineIdx.current = null;
+      draggingHandle.current = null;
+      drawing.current = false;
+      activePointerId.current = null;
+      if (linesBeforeDrag.current) commitLines(linesBeforeDrag.current);
+      linesBeforeDrag.current = null;
+    };
+
     const finishStroke = () => {
+      commitErase();
       if (!drawing.current) return;
       logPtr({ ev: 'finish', d: drawing.current, a: activePointerId.current, note: `pts=${cur.current?.points.length ?? 0}` });
       releaseCapture(activePointerId.current);
@@ -918,8 +975,7 @@ export default function JudgeSheet({
       const idx = strokes.current.length;
       strokes.current.push(finished);
       insertStroke(spatialGrid.current, idx, finished);
-      undoStack.current.push({ type: 'add', stroke: finished });
-      redoStack.current = [];
+      pushHistory({ type: 'add', stroke: finished });
       saveRef.current();
     };
 
@@ -930,11 +986,21 @@ export default function JudgeSheet({
         const removed = strokes.current[idx];
         strokes.current.splice(idx, 1);
         spatialGrid.current = rebuildGrid(strokes.current);
-        undoStack.current.push({ type: 'erase', items: [{ stroke: removed, index: idx }] });
-        redoStack.current = [];
+        eraseBatch.current.push({ stroke: removed, index: idx });
         redrawStaticRef.current();
         saveRef.current();
       }
+    };
+
+    // 前回の位置から p までを、消しゴムの幅より細かく刻んで消す（速く動かしても消し残さない）
+    let lastErasePoint: Point | null = null;
+    const eraseTo = (p: Point) => {
+      const from = lastErasePoint ?? p;
+      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / (ERASER_WIDTH / 2)));
+      for (let k = 1; k <= steps; k++) {
+        eraseAt({ x: from.x + (p.x - from.x) * k / steps, y: from.y + (p.y - from.y) * k / steps });
+      }
+      lastErasePoint = p;
     };
 
     // 消しゴムカーソル: Active Canvas に円を描画して消去範囲を可視化
@@ -979,9 +1045,12 @@ export default function JudgeSheet({
 
           // 消しゴムモード: ハンドルタップでこの線を削除
           if (eraserMode.current) {
+            const before = copyLines(horizontalLines.current);
             horizontalLines.current.splice(i, 1);
+            commitLines(before);
             redrawStaticRef.current();
-            saveRef.current();
+            // 手書きを消したときと同じく、使い終わったらペンに戻す
+            eraserMode.current = false;
             setTick(t => t + 1);
             return;
           }
@@ -989,6 +1058,7 @@ export default function JudgeSheet({
           // 通常モード: ハンドルドラッグ開始
           activePointerId.current = e.pointerId;
           try { activeCv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          linesBeforeDrag.current = copyLines(horizontalLines.current);
           draggingLineIdx.current = i;
           draggingHandle.current = onLeft ? 'left' : 'right';
           drawing.current = true;
@@ -1008,7 +1078,8 @@ export default function JudgeSheet({
       if (eraserMode.current) {
         drawing.current = true;
         cur.current = null;
-        eraseAt(p);
+        lastErasePoint = null;
+        eraseTo(p);
         drawEraserCursor(p);
         return;
       }
@@ -1070,8 +1141,10 @@ export default function JudgeSheet({
 
       // 消しゴムモード: 移動中もリアルタイム消去
       if (eraserMode.current) {
-        const p = getPos(e);
-        eraseAt(p);
+        const eraserRect = activeCv.getBoundingClientRect();
+        for (const sample of e.getCoalescedEvents?.() ?? []) eraseTo(getPos(sample, eraserRect));
+        const p = getPos(e, eraserRect);
+        eraseTo(p);
         drawEraserCursor(p);
         return;
       }
@@ -1107,12 +1180,7 @@ export default function JudgeSheet({
 
       // 横線ハンドルドラッグ完了
       if (draggingLineIdx.current !== null) {
-        releaseCapture(activePointerId.current);
-        draggingLineIdx.current = null;
-        draggingHandle.current = null;
-        drawing.current = false;
-        activePointerId.current = null;
-        saveRef.current();
+        finishLineDrag();
         return;
       }
 
@@ -1142,16 +1210,8 @@ export default function JudgeSheet({
       const rect = activeCv.getBoundingClientRect();
       if (e.clientX < rect.left || e.clientX > rect.right ||
           e.clientY < rect.top || e.clientY > rect.bottom) {
-        if (draggingLineIdx.current !== null) {
-          releaseCapture(activePointerId.current);
-          draggingLineIdx.current = null;
-          draggingHandle.current = null;
-          drawing.current = false;
-          activePointerId.current = null;
-          saveRef.current();
-        } else {
-          finishStroke();
-        }
+        if (draggingLineIdx.current !== null) finishLineDrag();
+        else finishStroke();
       }
     };
 
@@ -1192,12 +1252,7 @@ export default function JudgeSheet({
     const resetStuckState = () => {
       penDown = false;
       if (draggingLineIdx.current !== null) {
-        releaseCapture(activePointerId.current);
-        draggingLineIdx.current = null;
-        draggingHandle.current = null;
-        drawing.current = false;
-        activePointerId.current = null;
-        saveRef.current();
+        finishLineDrag();
       } else if (drawing.current) {
         finishStroke();
       } else {
@@ -1207,8 +1262,6 @@ export default function JudgeSheet({
         cur.current = null;
         clearActiveRef.current();
       }
-      draggingLineIdx.current = null;
-      draggingHandle.current = null;
     };
     // 復旧ボタンから呼べるように ref に公開
     resetStuckStateRef.current = resetStuckState;
@@ -1295,7 +1348,7 @@ export default function JudgeSheet({
       document.removeEventListener('pointerdown', onAnyInputStart, { capture: true } as EventListenerOptions);
       window.clearInterval(healthCheckId);
     };
-  }, [flushPendingSave]);
+  }, [flushPendingSave, pushHistory, commitErase, commitLines]);
 
   // === UI Actions ===
   // 描画中の状態をリセットしてからUI操作を実行（iPad でボタンタップ時の競合防止）
@@ -1308,6 +1361,7 @@ export default function JudgeSheet({
     drawing.current = false;
     activePointerId.current = null;
     cur.current = null;
+    commitErase();
     clearActiveRef.current();
   };
 
@@ -1319,11 +1373,10 @@ export default function JudgeSheet({
       // 末尾に追加されたストロークを取り除く
       strokes.current.pop();
     } else if (op.type === 'erase') {
-      // 削除時の index 順（昇順）に再挿入
-      for (const item of op.items) {
-        const idx = Math.min(item.index, strokes.current.length);
-        strokes.current.splice(idx, 0, item.stroke);
-      }
+      // 消した逆順に戻すと、消したときの index がそのまま使える
+      for (const item of [...op.items].reverse()) strokes.current.splice(item.index, 0, item.stroke);
+    } else if (op.type === 'lines') {
+      horizontalLines.current = copyLines(op.before);
     } else {
       // clear: 全ストローク・横線を復元
       strokes.current = [...op.strokes];
@@ -1331,6 +1384,7 @@ export default function JudgeSheet({
     }
     spatialGrid.current = rebuildGrid(strokes.current);
     redoStack.current.push(op);
+    syncHistory();
     redrawStaticRef.current();
     saveRef.current();
     setTick(t => t + 1);
@@ -1344,9 +1398,9 @@ export default function JudgeSheet({
     if (op.type === 'add') {
       strokes.current.push(op.stroke);
     } else if (op.type === 'erase') {
-      // 削除を再適用: 降順で splice
-      const desc = [...op.items].sort((a, b) => b.index - a.index);
-      for (const item of desc) strokes.current.splice(item.index, 1);
+      for (const item of op.items) strokes.current.splice(item.index, 1);
+    } else if (op.type === 'lines') {
+      horizontalLines.current = copyLines(op.after);
     } else {
       // clear を再適用
       strokes.current = [];
@@ -1354,6 +1408,7 @@ export default function JudgeSheet({
     }
     spatialGrid.current = rebuildGrid(strokes.current);
     undoStack.current.push(op);
+    syncHistory();
     redrawStaticRef.current();
     saveRef.current();
     setTick(t => t + 1);
@@ -1363,12 +1418,11 @@ export default function JudgeSheet({
   const clear = () => {
     cancelDrawing();
     if (strokes.current.length === 0 && horizontalLines.current.length === 0) return;
-    undoStack.current.push({
+    pushHistory({
       type: 'clear',
       strokes: [...strokes.current],
-      lines: [...horizontalLines.current],
+      lines: copyLines(horizontalLines.current),
     });
-    redoStack.current = [];
     strokes.current = [];
     horizontalLines.current = [];
     spatialGrid.current = createGrid();
@@ -1451,18 +1505,20 @@ export default function JudgeSheet({
 
   // 横線追加
   const addHorizontalLine = () => {
+    const before = copyLines(horizontalLines.current);
     horizontalLines.current.push(createDefaultHorizontalLine());
+    commitLines(before);
     redrawStaticRef.current();
-    saveRef.current();
     setTick(t => t + 1);
   };
 
   // 横線削除（最後に追加されたものを削除）
   const removeLastHorizontalLine = () => {
     if (horizontalLines.current.length === 0) return;
+    const before = copyLines(horizontalLines.current);
     horizontalLines.current.pop();
+    commitLines(before);
     redrawStaticRef.current();
-    saveRef.current();
     setTick(t => t + 1);
   };
 
@@ -1621,16 +1677,16 @@ export default function JudgeSheet({
         <div className="w-px h-6 bg-gray-300" />
 
         {/* Undo / Redo */}
-        <button onClick={undo}
-          title="元に戻す"
+        <button onClick={undo} disabled={!canUndo}
+          title="元に戻す" aria-label="元に戻す"
           className="px-2 py-1.5 rounded-lg text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 min-h-[44px] min-w-[44px]">
+                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px]">
           ↩
         </button>
-        <button onClick={redo}
-          title="やり直し"
+        <button onClick={redo} disabled={!canRedo}
+          title="やり直し" aria-label="やり直し"
           className="px-2 py-1.5 rounded-lg text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 min-h-[44px] min-w-[44px]">
+                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px]">
           ↪
         </button>
 
