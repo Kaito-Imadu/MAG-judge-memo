@@ -129,24 +129,6 @@ function drawXCategories(
   return { centers };
 }
 
-function drawTitle(
-  c: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  title: string,
-  subtitle?: string,
-): void {
-  c.fillStyle = CHART_COLORS.text;
-  c.font = FONT_BOLD(16);
-  c.textAlign = 'left';
-  c.fillText(title, x, y);
-  if (subtitle) {
-    c.fillStyle = CHART_COLORS.textMuted;
-    c.font = FONT_REG(12);
-    c.fillText(subtitle, x, y + 18);
-  }
-}
-
 // 「データなし」プレースホルダ
 function drawEmpty(c: CanvasRenderingContext2D, area: Rect, msg = 'データがありません'): void {
   c.fillStyle = CHART_COLORS.textMuted;
@@ -664,17 +646,4 @@ export function drawBiasBars(
 
   c.textAlign = 'left';
   c.textBaseline = 'alphabetic';
-}
-
-// ===== タイトル付きで上記関数をラップする補助 =====
-export function withTitle(
-  c: CanvasRenderingContext2D,
-  area: Rect,
-  title: string,
-  subtitle: string | undefined,
-  draw: (innerArea: Rect) => void,
-): void {
-  drawTitle(c, area.x, area.y + 18, title, subtitle);
-  const headerH = subtitle ? 44 : 28;
-  draw({ x: area.x, y: area.y + headerH, w: area.w, h: area.h - headerH });
 }

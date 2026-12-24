@@ -1,6 +1,7 @@
 import type { Apparatus } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
-import { formatScore, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from './scoreCalc';
+import { formatScore, formatNatural, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from './scoreCalc';
+import { canvasToBlob, formatDate, sanitizeFilename, shareFiles } from './share';
 
 // ===== 共通定数 =====
 const CANVAS_W = 1080;
@@ -27,13 +28,6 @@ const FONT_MONO = (size: number) =>
   `${size}px "SF Mono", "Menlo", "Consolas", monospace`;
 const FONT_MONO_BOLD = (size: number) =>
   `bold ${size}px "SF Mono", "Menlo", "Consolas", monospace`;
-
-function formatJaDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
 
 function setupCanvas(w: number, h: number): { canvas: HTMLCanvasElement; c: CanvasRenderingContext2D } {
   const canvas = document.createElement('canvas');
@@ -90,12 +84,6 @@ function rankLabel(rank: number | undefined): string {
   if (rank === 3) return '🥉';
   if (typeof rank === 'number') return `${rank}位`;
   return '-';
-}
-
-async function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise<Blob>((resolve) => {
-    canvas.toBlob((b) => resolve(b!), 'image/png');
-  });
 }
 
 // ===== AAタブ用（試技会） =====
@@ -239,7 +227,7 @@ function drawAACard(
     c.font = FONT_MONO(13);
     c.fillStyle = TEXT;
 
-    const dStr = e ? formatScore(e.d, 1) : '';
+    const dStr = e ? formatNatural(e.d) : '';
     c.textAlign = 'right';
     c.fillText(dStr, cx + AA_COLS[1].w - 12, rowY + 21);
     cx += AA_COLS[1].w;
@@ -248,7 +236,7 @@ function drawAACard(
     c.fillText(eStr, cx + AA_COLS[2].w - 12, rowY + 21);
     cx += AA_COLS[2].w;
 
-    const ndStr = e ? formatScore(e.nd ?? 0, 1) : '';
+    const ndStr = e ? formatNatural(e.nd ?? 0) : '';
     c.fillText(ndStr, cx + AA_COLS[3].w - 12, rowY + 21);
     cx += AA_COLS[3].w;
 
@@ -290,7 +278,7 @@ async function renderAAPage(opts: {
     c,
     CANVAS_W,
     `🏆 AA総合ランキング${pageInfo}`,
-    `${opts.sessionName}  /  ${formatJaDate(opts.sessionDate)}`,
+    `${opts.sessionName}  /  ${formatDate(opts.sessionDate)}`,
   );
 
   let y = HEADER_H + PADDING;
@@ -372,7 +360,7 @@ async function renderApparatusPage(opts: {
     c,
     CANVAS_W,
     `🏆 ${opts.apparatus} ${opts.apparatusName} ランキング${pageInfo}`,
-    `${opts.sessionName}  /  ${formatJaDate(opts.sessionDate)}`,
+    `${opts.sessionName}  /  ${formatDate(opts.sessionDate)}`,
   );
 
   const cols = appCols(opts.hasPrefix);
@@ -439,7 +427,7 @@ async function renderApparatusPage(opts: {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
         c.textAlign = 'right';
-        c.fillText(formatScore(item.d, 1), cx + col.w - 14, cellY);
+        c.fillText(formatNatural(item.d), cx + col.w - 14, cellY);
       } else if (col.key === 'eFinal') {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
@@ -449,7 +437,7 @@ async function renderApparatusPage(opts: {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
         c.textAlign = 'right';
-        c.fillText(formatScore(item.nd ?? 0, 1), cx + col.w - 14, cellY);
+        c.fillText(formatNatural(item.nd ?? 0), cx + col.w - 14, cellY);
       } else if (col.key === 'bonus') {
         c.font = FONT_MONO_BOLD(14);
         c.fillStyle = item.bonus ? SUCCESS : TEXT;
@@ -491,36 +479,6 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
-async function shareOrDownloadFiles(files: File[], title: string): Promise<void> {
-  if (files.length === 0) return;
-
-  // Web Share API（複数ファイル対応）
-  if (navigator.share && navigator.canShare?.({ files })) {
-    try {
-      await navigator.share({ files, title });
-      return;
-    } catch {
-      // ユーザーキャンセル等
-      return;
-    }
-  }
-
-  // フォールバック: 逐次ダウンロード
-  for (const f of files) {
-    const url = URL.createObjectURL(f);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = f.name;
-    a.click();
-    URL.revokeObjectURL(url);
-    await new Promise((r) => setTimeout(r, 200));
-  }
-}
-
-function sanitizeFilename(s: string): string {
-  return s.replace(/[\\/:*?"<>|]/g, '_');
-}
-
 // ----- 公開 API: AA共有 -----
 export async function exportAARanking(opts: {
   sessionName: string;
@@ -532,7 +490,7 @@ export async function exportAARanking(opts: {
   if (ranked.length === 0) return { shared: 0 };
 
   const pages = chunk(ranked, AA_PER_PAGE);
-  const dateStr = formatJaDate(opts.sessionDate);
+  const dateStr = formatDate(opts.sessionDate);
   const baseName = `${sanitizeFilename(opts.sessionName)}_AA総合_${dateStr}`;
 
   const files: File[] = [];
@@ -549,7 +507,7 @@ export async function exportAARanking(opts: {
     files.push(new File([blob], name, { type: 'image/png' }));
   }
 
-  await shareOrDownloadFiles(files, `${opts.sessionName} AA総合ランキング`);
+  await shareFiles(files, `${opts.sessionName} AA総合ランキング`);
   return { shared: files.length };
 }
 
@@ -567,7 +525,7 @@ export async function exportApparatusRanking(opts: {
 
   const apparatusName = APPARATUS_MAP[opts.apparatus].name;
   const pages = chunk(ranked, APP_PER_PAGE);
-  const dateStr = formatJaDate(opts.sessionDate);
+  const dateStr = formatDate(opts.sessionDate);
   const baseName = `${sanitizeFilename(opts.sessionName)}_${opts.apparatus}_${dateStr}`;
 
   const files: File[] = [];
@@ -587,7 +545,7 @@ export async function exportApparatusRanking(opts: {
     files.push(new File([blob], name, { type: 'image/png' }));
   }
 
-  await shareOrDownloadFiles(
+  await shareFiles(
     files,
     `${opts.sessionName} ${opts.apparatus}(${apparatusName}) ランキング`,
   );
@@ -641,7 +599,7 @@ async function renderTeamPage(opts: {
     c,
     CANVAS_W,
     `🏆 ${opts.apparatus} ${apparatusName} 団体ランキング${pageInfo}`,
-    `${opts.sessionName}  /  ${formatJaDate(opts.sessionDate)}  /  上位${opts.topN}合計 (${opts.metricLabel})`,
+    `${opts.sessionName}  /  ${formatDate(opts.sessionDate)}  /  上位${opts.topN}合計 (${opts.metricLabel})`,
   );
 
   const tableX = PADDING;
@@ -754,7 +712,7 @@ export async function exportTeamRanking(opts: {
 
   const pages = chunk(opts.items, TEAM_PER_PAGE);
   const apparatusName = APPARATUS_MAP[opts.apparatus].name;
-  const dateStr = formatJaDate(opts.sessionDate);
+  const dateStr = formatDate(opts.sessionDate);
   const baseName = `${sanitizeFilename(opts.sessionName)}_${opts.apparatus}_団体_${dateStr}`;
 
   const files: File[] = [];
@@ -774,6 +732,6 @@ export async function exportTeamRanking(opts: {
     files.push(new File([blob], name, { type: 'image/png' }));
   }
 
-  await shareOrDownloadFiles(files, `${opts.sessionName} ${opts.apparatus}(${apparatusName}) 団体ランキング`);
+  await shareFiles(files, `${opts.sessionName} ${opts.apparatus}(${apparatusName}) 団体ランキング`);
   return { shared: files.length };
 }

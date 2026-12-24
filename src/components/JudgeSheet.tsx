@@ -3,32 +3,39 @@ import type { ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { Apparatus, DigitalScores } from '../types';
-import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
+import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
+import type { VaultView } from '../db/database';
 import { drawSmoothStroke } from '../utils/renderSheet';
 import { loadJudgeSettings, updateJudgeSettings } from '../utils/settings';
 import ScoreInputBar from './ScoreInputBar';
 import { calcFinal, emptyScores, hasAnyScore } from '../utils/scoreCalc';
 import { useSessionScores, rankAmongFinals } from '../hooks/useSessionScores';
-import { exportCurrentSheetBlob, shareOrDownload } from '../utils/exportSheet';
+import { buildSheetFilename, exportCurrentSheetBlob } from '../utils/exportSheet';
+import { shareFiles } from '../utils/share';
+import { loadVaultView, nextVaultScale, saveVaultView } from '../utils/vaultView';
 import { useThemeColor } from '../hooks/useThemeColor';
+import { useWakeLock } from '../hooks/useWakeLock';
 
 interface Point { x: number; y: number }
 interface Stroke { points: Point[]; color: string; width: number }
 
-// 操作履歴: 描画追加 / 消去（単発・スクラブ共通） / 全消去 を可逆に扱う
+// 操作履歴: 描画追加 / 消去（なぞり1回ぶん） / 全消去 / 横線の追加・削除・移動 を可逆に扱う
 type UndoOp =
   | { type: 'add'; stroke: Stroke }
-  | { type: 'erase'; items: Array<{ stroke: Stroke; index: number }> }
-  | { type: 'clear'; strokes: Stroke[]; lines: HLine[] };
+  // items は消した順。index はその時点での位置
+  | { type: 'erase'; items: ErasedStroke[] }
+  | { type: 'clear'; strokes: Stroke[]; lines: HLine[] }
+  | { type: 'lines'; before: HLine[]; after: HLine[] };
+
+interface ErasedStroke { stroke: Stroke; index: number }
 
 export interface JudgeSheetHandle { flush: () => Promise<void> }
 
 interface Props {
   ref?: Ref<JudgeSheetHandle>;
   apparatus: Apparatus;
-  judgeMode: 'D' | 'E' | 'D/E';
   eJudgeCount: number;
   recordId: string;
   sessionId: string;
@@ -59,7 +66,9 @@ const COLORS = [
   { value: '#2E86C1' },
 ];
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
-const SAVE_DEBOUNCE = 1500;
+const SAVE_DEBOUNCE = 500;
+// 書き続けている間も、最初の未保存の変更からこの時間が過ぎたら保存する
+const SAVE_MAX_WAIT = 3000;
 // 読み込みが速い通常のページ切替で白い画面が一瞬出ないよう、待ち表示はこの時間を過ぎてから出す
 const LOADING_MESSAGE_DELAY = 300;
 // 横線ハンドル定数
@@ -69,14 +78,45 @@ const HLINE_LEFT_MARGIN = 10;    // 左ハンドルのX座標
 const HLINE_OFFSET_Y = 40;       // 2本目以降のずらし幅
 
 interface HLine { y: number; right: number }
+interface Size { w: number; h: number }
 
-// 跳馬画像設定の永続化キー
-const VT_IMG_FLIP_KEY = 'vt-image-flip';
-const VT_IMG_SCALE_KEY = 'vt-image-scale';
-const VT_SCALE_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5];
+const copyLines = (lines: HLine[]) => lines.map(l => ({ ...l }));
+
+// 用紙の大きさがこの割合以内の違いなら、拡大縮小せずそのまま表示する
+const PAPER_TOLERANCE = 0.05;
+
+// 手書きと横線が収まる右下の座標
+function inkExtent(strokes: Stroke[], lines: HLine[]): Size {
+  let w = 0, h = 0;
+  for (const s of strokes) {
+    for (const p of s.points) {
+      if (p.x > w) w = p.x;
+      if (p.y > h) h = p.y;
+    }
+  }
+  for (const l of lines) {
+    w = Math.max(w, l.right);
+    h = Math.max(h, l.y);
+  }
+  return { w, h };
+}
+
+// 書いたときの用紙を今の画面に収める倍率
+function fitPaper(paper: Size, screen: Size, extent: Size): number {
+  const scale = Math.min(screen.w / paper.w, screen.h / paper.h);
+  const inkFits = extent.w <= screen.w && extent.h <= screen.h;
+  return inkFits && Math.abs(scale - 1) <= PAPER_TOLERANCE ? 1 : scale;
+}
+
+function clearCanvas(c: CanvasRenderingContext2D) {
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, c.canvas.width, c.canvas.height);
+  c.restore();
+}
+
 // レイアウト定数
 const LABEL_H = 52;          // モード別ラベル領域の高さ
-const SCORE_ROW_H = 0;       // 旧: Canvas内スコア行の高さ。デジタル化により0（互換のため定数は残す）
 const CV_LABEL_H = 28;
 const ND_WIDTH_RATIO = 0.2;
 
@@ -99,14 +139,22 @@ function gridKey(gx: number, gy: number): string {
 
 function insertStroke(grid: SpatialGrid, idx: number, stroke: Stroke) {
   const cs = grid.cellSize;
-  for (const p of stroke.points) {
-    const gx = Math.floor(p.x / cs);
-    const gy = Math.floor(p.y / cs);
-    const key = gridKey(gx, gy);
+  const add = (x: number, y: number) => {
+    const key = gridKey(Math.floor(x / cs), Math.floor(y / cs));
     let set = grid.cells.get(key);
     if (!set) { set = new Set(); grid.cells.set(key, set); }
     set.add(idx);
-  }
+  };
+  stroke.points.forEach((p, i) => {
+    add(p.x, p.y);
+    if (i === 0) return;
+    // 素早く引いた線は点の間隔が広い。間のセルにも登録しないと途中を消せない
+    const prev = stroke.points[i - 1];
+    const steps = Math.ceil(Math.hypot(p.x - prev.x, p.y - prev.y) / cs);
+    for (let k = 1; k < steps; k++) {
+      add(prev.x + (p.x - prev.x) * k / steps, prev.y + (p.y - prev.y) * k / steps);
+    }
+  });
 }
 
 function rebuildGrid(strokes: Stroke[]): SpatialGrid {
@@ -172,10 +220,8 @@ function drawIncrementalSmooth(
 }
 
 // ---------- ツールバー用ポップオーバー ----------
-// FIX: ツールバーが `overflow-x-auto` を持つため、CSS 仕様により overflow-y も auto に
-// 強制され、ボタン直下に絶対配置したポップオーバーが視覚的にクリップされてしまう
-// （iPad で「３点リーダーが反応しない」「色選択ができない」の原因）。
-// createPortal で document.body に出し、fixed 配置でアンカーボタン直下に表示する。
+// 親の overflow や重なり順に左右されないよう、createPortal で document.body に出し、
+// fixed 配置でアンカーボタン直下に表示する。
 interface ToolbarPopoverProps {
   anchor: HTMLElement | null;
   open: boolean;
@@ -236,8 +282,14 @@ function logPtr(entry: Omit<PtrLogEntry, 't'>) {
 }
 // ポインター入力の最終時刻（自動復旧の判定用）
 const STALE_POINTER_MS = 1500;
+// ペンを離してからこの時間は、指のジェスチャ（undo・消しゴム）を受け付けない
+const PEN_GESTURE_GUARD_MS = 800;
 
-function Stopwatch() {
+// ゆかの演技時間。60 秒と 70 秒に合図があり、70 秒を超えると ND になる（採点規則 第10.2条）
+const FX_WARNING_MS = 60_000;
+const FX_LIMIT_MS = 70_000;
+
+function Stopwatch({ apparatus }: { apparatus: Apparatus }) {
   const [elapsed, setElapsed] = useState(0);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [now, setNow] = useState(0);
@@ -262,6 +314,13 @@ function Stopwatch() {
   const minutes = Math.floor(stopwatchMs / 60000);
   const seconds = Math.floor(stopwatchMs / 1000) % 60;
   const tenths = Math.floor(stopwatchMs / 100) % 10;
+  const isFloor = apparatus === 'FX';
+  const color =
+    isFloor && stopwatchMs > FX_LIMIT_MS ? 'bg-red-600 border-red-600 text-white'
+    : isFloor && stopwatchMs >= FX_WARNING_MS ? 'bg-amber-300 border-amber-500 text-amber-950'
+    : stopwatchRunning ? 'bg-success/10 border-success text-success'
+    : stopwatchMs > 0 ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
+    : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100';
 
   return (
     <>
@@ -271,14 +330,10 @@ function Stopwatch() {
         aria-label={stopwatchRunning ? 'ストップウォッチを停止' : 'ストップウォッチを開始'}
         className={`shrink-0 px-3 py-2 rounded-lg font-mono font-bold text-lg tabular-nums min-h-[44px] min-w-[92px]
                     border transition-colors inline-flex items-center justify-center gap-2
-                    ${stopwatchRunning
-                      ? 'bg-success/10 border-success text-success'
-                      : stopwatchMs > 0
-                        ? 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-primary dark:text-accent'
-                        : 'bg-white dark:bg-gray-700 border-gray-300 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-100'}`}
+                    ${color}`}
       >
         {stopwatchRunning && (
-          <span className="inline-block w-2 h-2 rounded-full bg-success animate-pulse shrink-0" aria-hidden />
+          <span className="inline-block w-2 h-2 rounded-full bg-current animate-pulse shrink-0" aria-hidden />
         )}
         <span>{minutes}:{String(seconds).padStart(2, '0')}.{tenths}</span>
       </button>
@@ -302,7 +357,6 @@ function Stopwatch() {
 export default function JudgeSheet({
   ref,
   apparatus,
-  judgeMode,
   eJudgeCount,
   recordId,
   sessionId,
@@ -320,6 +374,7 @@ export default function JudgeSheet({
   sessionName,
   rotationId,
 }: Props) {
+  useWakeLock();
   // ステータスバー背景をツールバー色に合わせる（iOS ホーム画面 Web App）
   useThemeColor('toolbar');
 
@@ -337,6 +392,12 @@ export default function JudgeSheet({
   const undoStack = useRef<UndoOp[]>([]);
   const redoStack = useRef<UndoOp[]>([]);
   const horizontalLines = useRef<HLine[]>([]);
+  // 消しゴムでなぞっている間に消した線。離したときに1回ぶんの履歴にまとめる
+  const eraseBatch = useRef<ErasedStroke[]>([]);
+  // 横線のドラッグを始めたときの状態
+  const linesBeforeDrag = useRef<HLine[] | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   // デジタルスコアは React state で管理（手動入力ペース → 高頻度ではない）
   const [digitalScores, setDigitalScores] = useState<DigitalScores>(() => emptyScores(eJudgeCount));
   const digitalScoresRef = useRef<DigitalScores>(digitalScores);
@@ -351,7 +412,13 @@ export default function JudgeSheet({
   const drawing = useRef(false);
   const activePointerId = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const sizeRef = useRef({ w: 0, h: 0 });
+  const unsavedSince = useRef<number | null>(null);
+  // 用紙座標での表示範囲。画面のpx を viewScale で割ったもの
+  const sizeRef = useRef<Size>({ w: 0, h: 0 });
+  // 手書きがある記録の用紙の大きさ。向きや端末が違っても、この大きさを画面に収めて表示する
+  const paperRef = useRef<Size | null>(null);
+  const viewScale = useRef(1);
+  const layoutRef = useRef<() => void>(() => {});
   const prevRecordId = useRef<string>('');
   const loadedRecordId = useRef<string | null>(null);
   // 読み込み時にレコードが存在しなかったか（開いただけのページを保存しないための判定）
@@ -382,7 +449,6 @@ export default function JudgeSheet({
       digitalAthleteNameInitialized.current = true;
       return;
     }
-    // 1500ms デバウンスで保存。
     saveRef.current();
   }, [digitalAthleteName]);
   const pendingDefaultHorizontalLine = useRef(false);
@@ -403,11 +469,12 @@ export default function JudgeSheet({
 
   // 跳馬画像の状態
   const vaultImg = useRef<HTMLImageElement | null>(null);
-  const [vtFlip, setVtFlip] = useState(() => localStorage.getItem(VT_IMG_FLIP_KEY) === 'true');
-  const [vtScale, setVtScale] = useState(() => {
-    const saved = localStorage.getItem(VT_IMG_SCALE_KEY);
-    return saved ? parseFloat(saved) : 1.0;
-  });
+  const [vaultView, setVaultView] = useState(loadVaultView);
+  const vaultViewRef = useRef(vaultView);
+  const showVaultView = useCallback((view: VaultView) => {
+    vaultViewRef.current = view;
+    setVaultView(view);
+  }, []);
 
   // 跳馬画像の読み込み
   useEffect(() => {
@@ -432,6 +499,18 @@ export default function JudgeSheet({
     return cv.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
   }, []);
 
+  // 保存・共有に使う用紙の大きさ。元の用紙の外に書き足した分だけ広げる
+  const measurePaper = useCallback((data: Stroke[], lines: HLine[]): Size => {
+    if (data.length === 0 && lines.length === 0) {
+      paperRef.current = null;
+      return { ...sizeRef.current };
+    }
+    const base = paperRef.current ?? sizeRef.current;
+    const extent = inkExtent(data, lines);
+    paperRef.current = { w: Math.max(base.w, extent.w), h: Math.max(base.h, extent.h) };
+    return { ...paperRef.current };
+  }, []);
+
   // --- 即時保存 ---
   // 注意: recordId 変更時に前の種目を保存する際、apparatus props は既に新しい値に
   // なっている可能性がある。そのため保存に必要な情報は全て引数で受け取る。
@@ -448,7 +527,7 @@ export default function JudgeSheet({
     // 書き込めないとき（未読込・保存抑止中）は保留中のタイマーを残し、未保存の変更があることを示し続ける
     if (id !== loadedRecordId.current || suppressSaveRef.current) return Promise.resolve();
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
-    const { w, h } = sizeRef.current;
+    unsavedSince.current = null;
     const linesToSave = saveLines ?? horizontalLines.current;
     const scoresToSave = saveScores ?? digitalScoresRef.current;
     // 開いただけで何も書いていない新規ページは保存しない（空レコードを増やさない）
@@ -458,6 +537,7 @@ export default function JudgeSheet({
       return lastWrite.current ?? Promise.resolve();
     }
     loadedMissing.current = false;
+    const { w, h } = measurePaper(data, linesToSave);
     const write = db.memoRecords.put({
       id,
       sessionId,
@@ -471,6 +551,7 @@ export default function JudgeSheet({
       digitalScores: hasAnyScore(scoresToSave) ? scoresToSave : undefined,
       digitalAthleteName: saveDigitalAthleteName,
       rotationId: rotationIdRef.current,
+      vaultView: saveApparatus === 'VT' ? vaultViewRef.current : undefined,
       updatedAt: new Date(),
     }).then(() => {});
     lastWrite.current = write;
@@ -487,7 +568,7 @@ export default function JudgeSheet({
       },
     );
     return write;
-  }, [sessionId]);
+  }, [sessionId, measurePaper]);
 
   // --- デバウンス保存 ---
   const saveRef = useRef<() => void>(() => {});
@@ -500,6 +581,9 @@ export default function JudgeSheet({
       const a = apparatus;
       const an = athleteName;
       const pn = pageNumber;
+      const now = performance.now();
+      unsavedSince.current ??= now;
+      const delay = Math.max(0, Math.min(SAVE_DEBOUNCE, unsavedSince.current + SAVE_MAX_WAIT - now));
       saveTimer.current = setTimeout(() => {
         if (suppressSaveRef.current) return;
         flushSave(
@@ -508,7 +592,7 @@ export default function JudgeSheet({
           digitalScoresRef.current,
           digitalAthleteNameRef.current,
         );
-      }, SAVE_DEBOUNCE);
+      }, delay);
     };
   }, [recordId, apparatus, athleteName, pageNumber, flushSave]);
 
@@ -521,7 +605,6 @@ export default function JudgeSheet({
 
     const ndW = hasND ? Math.floor(w * ND_WIDTH_RATIO) : 0;
     const mainW = w - ndW;
-    const scoreRowTop = h;  // スコア行は別DOMに移行済みのためCanvas全域が描画エリア
 
     c.save();
 
@@ -558,7 +641,7 @@ export default function JudgeSheet({
     if (apparatus === 'VT' && vaultImg.current) {
       const img = vaultImg.current;
       const drawAreaTop = LABEL_H;
-      const drawAreaBottom = scoreRowTop;
+      const drawAreaBottom = h;
       const drawAreaH = drawAreaBottom - drawAreaTop;
       const drawAreaW = mainW;
       // 描画エリアに余裕を持って収まるようフィット（80%マージン）
@@ -566,7 +649,7 @@ export default function JudgeSheet({
         (drawAreaW * 0.8) / img.width,
         (drawAreaH * 0.8) / img.height,
       );
-      const scale = fitScale * vtScale;
+      const scale = fitScale * vaultView.scale;
       const imgW = Math.ceil(img.width * scale);
       const imgH = Math.ceil(img.height * scale);
       const cx = drawAreaW / 2;
@@ -575,7 +658,7 @@ export default function JudgeSheet({
       c.save();
       c.globalAlpha = 0.25;
       c.translate(cx, cy);
-      if (vtFlip) c.scale(-1, 1);
+      if (vaultView.flip) c.scale(-1, 1);
       c.drawImage(img, -imgW / 2, -imgH / 2, imgW, imgH);
       c.restore();
     }
@@ -585,7 +668,7 @@ export default function JudgeSheet({
       c.fillStyle = '#555';
       c.font = '12px "Noto Sans JP", sans-serif';
       const ndTotalH = ndItems.length * 28;
-      const ndStartY = scoreRowTop - ndTotalH - 8;
+      const ndStartY = h - ndTotalH - 8;
       ndItems.forEach((item, i) => {
         const y = ndStartY + i * 28;
         c.fillText(`□ ${item.label}`, mainW + 10, y);
@@ -597,7 +680,7 @@ export default function JudgeSheet({
 
     // --- CV ラベル ---
     if (hasCV) {
-      const cvTop = scoreRowTop - CV_LABEL_H;
+      const cvTop = h - CV_LABEL_H;
       c.strokeStyle = '#999';
       c.lineWidth = 1;
       c.beginPath();
@@ -636,24 +719,25 @@ export default function JudgeSheet({
     }
 
     c.restore();
-  }, [getStaticCtx, hasND, hasCV, ndItems, mode, athleteName, apparatus, apparatusInfo, vtFlip, vtScale]);
+  }, [getStaticCtx, hasND, hasCV, ndItems, mode, athleteName, apparatus, apparatusInfo, vaultView]);
 
   // === Static Canvas 全再描画 ===
   const redrawStatic = useCallback(() => {
     const c = getStaticCtx();
-    const cv = staticCanvasRef.current;
-    if (!c || !cv) return;
-    c.clearRect(0, 0, cv.width, cv.height);
+    if (!c) return;
+    clearCanvas(c);
     drawTemplate();
     for (const s of strokes.current) drawSmoothStroke(c, s);
   }, [getStaticCtx, drawTemplate]);
 
+  // 描画関数を ref 化し、レイアウトと Pointer Events の useEffect 依存を安定化
+  const redrawStaticRef = useRef(redrawStatic);
+  useEffect(() => { redrawStaticRef.current = redrawStatic; }, [redrawStatic]);
+
   // === Active Canvas クリア ===
   const clearActive = useCallback(() => {
     const c = getActiveCtx();
-    const cv = activeCanvasRef.current;
-    if (!c || !cv) return;
-    c.clearRect(0, 0, cv.width, cv.height);
+    if (c) clearCanvas(c);
   }, [getActiveCtx]);
 
   // --- recordId変更時: 前を保存 → 新を復元 ---
@@ -662,6 +746,7 @@ export default function JudgeSheet({
       if (suppressSaveRef.current) {
         // 削除/リナンバリング中: 保留中の保存タイマーだけキャンセルし、書き戻しはしない
         if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+        unsavedSince.current = null;
       } else {
         flushSave(
           prevRecordId.current, strokes.current,
@@ -687,6 +772,8 @@ export default function JudgeSheet({
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
+      if (apparatus === 'VT') showVaultView(saved?.vaultView ?? loadVaultView());
+      paperRef.current = saved?.canvasW && saved.canvasH ? { w: saved.canvasW, h: saved.canvasH } : null;
       // デジタルスコアの読み込み（人数差を吸収）
       const loadedScores = saved?.digitalScores;
       const scores = loadedScores ? { ...loadedScores, e: loadedScores.e.slice(0, eJudgeCount) } : emptyScores(eJudgeCount);
@@ -710,17 +797,13 @@ export default function JudgeSheet({
       pendingDefaultHorizontalLine.current = isFreshPage
         && apparatus !== 'VT'
         && settingsRef.current.autoHorizontalLine;
-      if (pendingDefaultHorizontalLine.current && sizeRef.current.w > 0 && sizeRef.current.h > 0) {
-        horizontalLines.current = createDefaultHorizontalLines();
-        defaultLinesJson.current = JSON.stringify(horizontalLines.current);
-        pendingDefaultHorizontalLine.current = false;
-        saveRef.current();
-      }
       spatialGrid.current = rebuildGrid(strokes.current);
       undoStack.current = [];
       redoStack.current = [];
-      redrawStatic();
-      clearActive();
+      eraseBatch.current = [];
+      setCanUndo(false);
+      setCanRedo(false);
+      layoutRef.current();
       setLoadState({ id: recordId, failed: false });
       // 同じ recordId に戻ってきたとき、前回の「遅かった」記録で待ち表示が一瞬出ないようにする
       setSlowLoadId(null);
@@ -741,17 +824,25 @@ export default function JudgeSheet({
     return () => window.clearTimeout(timer);
   }, [recordId]);
 
-  // === resize: 両Canvas を同期 ===
+  // === 両Canvas の大きさと倍率を画面に合わせる（リサイズ時と読み込み時） ===
   useEffect(() => {
     const wrap = wrapRef.current;
     const staticCv = staticCanvasRef.current;
     const activeCv = activeCanvasRef.current;
     if (!staticCv || !activeCv || !wrap) return;
 
-    const resize = () => {
+    const layout = () => {
       const rect = wrap.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const dpr = window.devicePixelRatio || 1;
-      sizeRef.current = { w: rect.width, h: rect.height };
+      const screen = { w: rect.width, h: rect.height };
+      const hasInk = strokes.current.length > 0 || horizontalLines.current.length > 0;
+      if (hasInk) paperRef.current ??= { ...sizeRef.current };
+      const scale = hasInk && paperRef.current
+        ? fitPaper(paperRef.current, screen, inkExtent(strokes.current, horizontalLines.current))
+        : 1;
+      viewScale.current = scale;
+      sizeRef.current = { w: screen.w / scale, h: screen.h / scale };
 
       for (const cv of [staticCv, activeCv]) {
         cv.width = rect.width * dpr;
@@ -759,22 +850,22 @@ export default function JudgeSheet({
       }
       // scale は getContext ごとにセットが必要
       const sc = staticCv.getContext('2d');
-      if (sc) sc.scale(dpr, dpr);
+      if (sc) sc.scale(dpr * scale, dpr * scale);
       const ac = activeCv.getContext('2d', { desynchronized: true } as CanvasRenderingContext2DSettings) as CanvasRenderingContext2D | null;
-      if (ac) ac.scale(dpr, dpr);
+      if (ac) ac.scale(dpr * scale, dpr * scale);
 
-      redrawStatic();
       if (pendingDefaultHorizontalLine.current) {
         horizontalLines.current = createDefaultHorizontalLines();
         defaultLinesJson.current = JSON.stringify(horizontalLines.current);
         pendingDefaultHorizontalLine.current = false;
-        redrawStatic();
         saveRef.current();
         setTick(t => t + 1);
       }
+      redrawStaticRef.current();
     };
-    resize();
-    const ro = new ResizeObserver(resize);
+    layoutRef.current = layout;
+    layout();
+    const ro = new ResizeObserver(layout);
     ro.observe(wrap);
     return () => ro.disconnect();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -782,15 +873,36 @@ export default function JudgeSheet({
 
   useEffect(() => { redrawStatic(); }, [redrawStatic]);
 
-  // redrawStatic / clearActive を ref 化し、Pointer Events の useEffect 依存を安定化
-  const redrawStaticRef = useRef(redrawStatic);
-  useEffect(() => { redrawStaticRef.current = redrawStatic; }, [redrawStatic]);
+  // clearActive などを ref 化し、Pointer Events の useEffect 依存を安定化
   const clearActiveRef = useRef(clearActive);
   useEffect(() => { clearActiveRef.current = clearActive; }, [clearActive]);
   const getStaticCtxRef = useRef(getStaticCtx);
   useEffect(() => { getStaticCtxRef.current = getStaticCtx; }, [getStaticCtx]);
   const getActiveCtxRef = useRef(getActiveCtx);
   useEffect(() => { getActiveCtxRef.current = getActiveCtx; }, [getActiveCtx]);
+
+  // --- 操作履歴 ---
+  const syncHistory = useCallback(() => {
+    setCanUndo(undoStack.current.length > 0);
+    setCanRedo(redoStack.current.length > 0);
+  }, []);
+  const pushHistory = useCallback((op: UndoOp) => {
+    undoStack.current.push(op);
+    redoStack.current = [];
+    syncHistory();
+  }, [syncHistory]);
+  const commitErase = useCallback(() => {
+    if (eraseBatch.current.length === 0) return;
+    const items = eraseBatch.current;
+    eraseBatch.current = [];
+    pushHistory({ type: 'erase', items });
+  }, [pushHistory]);
+  const commitLines = useCallback((before: HLine[]) => {
+    const after = copyLines(horizontalLines.current);
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    pushHistory({ type: 'lines', before, after });
+    saveRef.current();
+  }, [pushHistory]);
 
   // 最後の線を消した直後やアプリを隠した時も、保留中の変更を現在のレコードに書き込む。
   const flushPendingSave = useCallback(() => {
@@ -808,7 +920,7 @@ export default function JudgeSheet({
   }, [flushPendingSave]);
 
   // ========== ネイティブ Pointer Events（2層Canvas版・安定化） ==========
-  // 描画中にリスナーが再登録されないよう、依存は安定した flushPendingSave のみ（sessionId が変わらない限り不変）。
+  // 描画中にリスナーが再登録されないよう、依存は安定したコールバックだけにする（sessionId が変わらない限り不変）。
   // それ以外の最新の関数は ref 経由で参照する。
   useEffect(() => {
     const activeCv = activeCanvasRef.current;
@@ -816,13 +928,15 @@ export default function JudgeSheet({
 
     let lastPtrEventTime = 0;   // 最終 pointer event 時刻 (自動復旧の判定用)
     let moveLogCounter = 0;     // move ログ間引き用
+    let penDown = false;        // ペンが画面に触れているか
+    let lastPenTime = -Infinity; // 最後にペンが触れていた時刻
 
     const safeHasCapture = (id: number): boolean => {
       try { return activeCv.hasPointerCapture(id); } catch { return false; }
     };
 
     const getPos = (e: PointerEvent, r = activeCv.getBoundingClientRect()): Point => {
-      return { x: e.clientX - r.left, y: e.clientY - r.top };
+      return { x: (e.clientX - r.left) / viewScale.current, y: (e.clientY - r.top) / viewScale.current };
     };
 
     // FIX: iPad PWA でポインターが「迷子」になるのを防ぐため、保持中の pointer capture を確実に解放する
@@ -833,7 +947,18 @@ export default function JudgeSheet({
       } catch { /* ignore */ }
     };
 
+    const finishLineDrag = () => {
+      releaseCapture(activePointerId.current);
+      draggingLineIdx.current = null;
+      draggingHandle.current = null;
+      drawing.current = false;
+      activePointerId.current = null;
+      if (linesBeforeDrag.current) commitLines(linesBeforeDrag.current);
+      linesBeforeDrag.current = null;
+    };
+
     const finishStroke = () => {
+      commitErase();
       if (!drawing.current) return;
       logPtr({ ev: 'finish', d: drawing.current, a: activePointerId.current, note: `pts=${cur.current?.points.length ?? 0}` });
       releaseCapture(activePointerId.current);
@@ -855,8 +980,7 @@ export default function JudgeSheet({
       const idx = strokes.current.length;
       strokes.current.push(finished);
       insertStroke(spatialGrid.current, idx, finished);
-      undoStack.current.push({ type: 'add', stroke: finished });
-      redoStack.current = [];
+      pushHistory({ type: 'add', stroke: finished });
       saveRef.current();
     };
 
@@ -867,18 +991,28 @@ export default function JudgeSheet({
         const removed = strokes.current[idx];
         strokes.current.splice(idx, 1);
         spatialGrid.current = rebuildGrid(strokes.current);
-        undoStack.current.push({ type: 'erase', items: [{ stroke: removed, index: idx }] });
-        redoStack.current = [];
+        eraseBatch.current.push({ stroke: removed, index: idx });
         redrawStaticRef.current();
         saveRef.current();
       }
     };
 
+    // 前回の位置から p までを、消しゴムの幅より細かく刻んで消す（速く動かしても消し残さない）
+    let lastErasePoint: Point | null = null;
+    const eraseTo = (p: Point) => {
+      const from = lastErasePoint ?? p;
+      const steps = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / (ERASER_WIDTH / 2)));
+      for (let k = 1; k <= steps; k++) {
+        eraseAt({ x: from.x + (p.x - from.x) * k / steps, y: from.y + (p.y - from.y) * k / steps });
+      }
+      lastErasePoint = p;
+    };
+
     // 消しゴムカーソル: Active Canvas に円を描画して消去範囲を可視化
     const drawEraserCursor = (p: Point) => {
       const ac = getActiveCtxRef.current();
-      if (!ac || !activeCv) return;
-      ac.clearRect(0, 0, activeCv.width, activeCv.height);
+      if (!ac) return;
+      clearCanvas(ac);
       ac.beginPath();
       ac.arc(p.x, p.y, ERASER_WIDTH, 0, Math.PI * 2);
       ac.strokeStyle = '#000000';
@@ -899,24 +1033,29 @@ export default function JudgeSheet({
       const isTouch = e.pointerType === 'touch';
       if (isTouch && drawing.current) return; // 手のひらが横線のハンドルに触れても筆記を継続する
       if (!isTouch && drawing.current) resetStuckState();
+      if (e.pointerType === 'pen') { penDown = true; lastPenTime = now; }
       const p = getPos(e);
       logPtr({ ev: 'down', pt: e.pointerType, pid: e.pointerId, x: p.x, y: p.y, pr: e.pressure, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
 
       // 横線ハンドル判定（タッチでも操作可能、消しゴムモード時はタップで削除）
       if (horizontalLines.current.length > 0) {
+        const hitRadius = HLINE_HANDLE_HIT / Math.min(1, viewScale.current);
         for (let i = 0; i < horizontalLines.current.length; i++) {
           const hl = horizontalLines.current[i];
-          const onLeft = Math.hypot(p.x - HLINE_LEFT_MARGIN, p.y - hl.y) < HLINE_HANDLE_HIT;
-          const onRight = Math.hypot(p.x - hl.right, p.y - hl.y) < HLINE_HANDLE_HIT;
+          const onLeft = Math.hypot(p.x - HLINE_LEFT_MARGIN, p.y - hl.y) < hitRadius;
+          const onRight = Math.hypot(p.x - hl.right, p.y - hl.y) < hitRadius;
           if (!onLeft && !onRight) continue;
 
           e.preventDefault();
 
           // 消しゴムモード: ハンドルタップでこの線を削除
           if (eraserMode.current) {
+            const before = copyLines(horizontalLines.current);
             horizontalLines.current.splice(i, 1);
+            commitLines(before);
             redrawStaticRef.current();
-            saveRef.current();
+            // 手書きを消したときと同じく、使い終わったらペンに戻す
+            eraserMode.current = false;
             setTick(t => t + 1);
             return;
           }
@@ -924,6 +1063,7 @@ export default function JudgeSheet({
           // 通常モード: ハンドルドラッグ開始
           activePointerId.current = e.pointerId;
           try { activeCv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+          linesBeforeDrag.current = copyLines(horizontalLines.current);
           draggingLineIdx.current = i;
           draggingHandle.current = onLeft ? 'left' : 'right';
           drawing.current = true;
@@ -943,7 +1083,8 @@ export default function JudgeSheet({
       if (eraserMode.current) {
         drawing.current = true;
         cur.current = null;
-        eraseAt(p);
+        lastErasePoint = null;
+        eraseTo(p);
         drawEraserCursor(p);
         return;
       }
@@ -956,6 +1097,10 @@ export default function JudgeSheet({
 
     const onMove = (e: PointerEvent) => {
       lastPtrEventTime = performance.now();
+      if (e.pointerType === 'pen') {
+        penDown = e.buttons !== 0 || e.pressure > 0;
+        if (penDown) lastPenTime = lastPtrEventTime;
+      }
       // 異常検知: drawing 中なのに pointerId が違う move が来たら記録（高シグナル）
       if (drawing.current && activePointerId.current !== null && e.pointerId !== activePointerId.current) {
         logPtr({ ev: 'mismatch', pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current });
@@ -987,10 +1132,9 @@ export default function JudgeSheet({
         const p = getPos(e);
         const hl = horizontalLines.current[draggingLineIdx.current];
         const { w, h } = sizeRef.current;
-        const scoreRowTop = h - SCORE_ROW_H;
         if (draggingHandle.current === 'left') {
           // 左ハンドル: Y方向移動
-          hl.y = Math.max(LABEL_H + 10, Math.min(scoreRowTop - 10, p.y));
+          hl.y = Math.max(LABEL_H + 10, Math.min(h - 10, p.y));
         } else {
           // 右ハンドル: X方向の長さ変更
           hl.right = Math.max(HLINE_LEFT_MARGIN + 40, Math.min(w - 10, p.x));
@@ -1001,8 +1145,10 @@ export default function JudgeSheet({
 
       // 消しゴムモード: 移動中もリアルタイム消去
       if (eraserMode.current) {
-        const p = getPos(e);
-        eraseAt(p);
+        const eraserRect = activeCv.getBoundingClientRect();
+        for (const sample of e.getCoalescedEvents?.() ?? []) eraseTo(getPos(sample, eraserRect));
+        const p = getPos(e, eraserRect);
+        eraseTo(p);
         drawEraserCursor(p);
         return;
       }
@@ -1032,17 +1178,13 @@ export default function JudgeSheet({
 
     const onUp = (e: PointerEvent) => {
       lastPtrEventTime = performance.now();
+      if (e.pointerType === 'pen') penDown = false;
       logPtr({ ev: e.type, pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
       if (e.pointerId !== activePointerId.current) return;
 
       // 横線ハンドルドラッグ完了
       if (draggingLineIdx.current !== null) {
-        releaseCapture(activePointerId.current);
-        draggingLineIdx.current = null;
-        draggingHandle.current = null;
-        drawing.current = false;
-        activePointerId.current = null;
-        saveRef.current();
+        finishLineDrag();
         return;
       }
 
@@ -1072,16 +1214,8 @@ export default function JudgeSheet({
       const rect = activeCv.getBoundingClientRect();
       if (e.clientX < rect.left || e.clientX > rect.right ||
           e.clientY < rect.top || e.clientY > rect.bottom) {
-        if (draggingLineIdx.current !== null) {
-          releaseCapture(activePointerId.current);
-          draggingLineIdx.current = null;
-          draggingHandle.current = null;
-          drawing.current = false;
-          activePointerId.current = null;
-          saveRef.current();
-        } else {
-          finishStroke();
-        }
+        if (draggingLineIdx.current !== null) finishLineDrag();
+        else finishStroke();
       }
     };
 
@@ -1089,14 +1223,23 @@ export default function JudgeSheet({
     let lastTwoFingerTap = 0;
     const onTouchStart = (e: TouchEvent) => {
       e.preventDefault();
-      if (e.touches.length === 3) {
+      // 書いている手のひらや指の付け根を操作と取り違えないよう、ペンの使用中と直後は受け付けない
+      if (penDown || performance.now() - lastPenTime < PEN_GESTURE_GUARD_MS) {
+        lastTwoFingerTap = 0;
+        return;
+      }
+      // iPadOS では Apple Pencil 自身も touches に数えられる
+      const fingers = Array.from(e.touches).filter(t => (t as Touch & { touchType?: string }).touchType !== 'stylus').length;
+      if (fingers === 3) {
+        // 指を置く途中の2本目までが undo のタップとして数えられないようにする
+        lastTwoFingerTap = 0;
         if (drawing.current) resetStuckState();
         eraserMode.current = true;
         setTick(t => t + 1);
         return;
       }
-      if (e.touches.length === 2) {
-        const now = Date.now();
+      if (fingers === 2) {
+        const now = performance.now();
         if (now - lastTwoFingerTap < 500) {
           // ダブルタップ検出 → undo
           undoRef.current();
@@ -1111,13 +1254,9 @@ export default function JudgeSheet({
     // FIX: iPad PWA がバックグラウンド復帰したとき、描画中ステートが残ったまま戻ると
     // 以降の Apple Pencil 入力が無反応になる。復旧前に未確定ストロークを可能な限り保存する。
     const resetStuckState = () => {
+      penDown = false;
       if (draggingLineIdx.current !== null) {
-        releaseCapture(activePointerId.current);
-        draggingLineIdx.current = null;
-        draggingHandle.current = null;
-        drawing.current = false;
-        activePointerId.current = null;
-        saveRef.current();
+        finishLineDrag();
       } else if (drawing.current) {
         finishStroke();
       } else {
@@ -1127,8 +1266,6 @@ export default function JudgeSheet({
         cur.current = null;
         clearActiveRef.current();
       }
-      draggingLineIdx.current = null;
-      draggingHandle.current = null;
     };
     // 復旧ボタンから呼べるように ref に公開
     resetStuckStateRef.current = resetStuckState;
@@ -1215,7 +1352,7 @@ export default function JudgeSheet({
       document.removeEventListener('pointerdown', onAnyInputStart, { capture: true } as EventListenerOptions);
       window.clearInterval(healthCheckId);
     };
-  }, [flushPendingSave]);
+  }, [flushPendingSave, pushHistory, commitErase, commitLines]);
 
   // === UI Actions ===
   // 描画中の状態をリセットしてからUI操作を実行（iPad でボタンタップ時の競合防止）
@@ -1228,6 +1365,7 @@ export default function JudgeSheet({
     drawing.current = false;
     activePointerId.current = null;
     cur.current = null;
+    commitErase();
     clearActiveRef.current();
   };
 
@@ -1239,11 +1377,10 @@ export default function JudgeSheet({
       // 末尾に追加されたストロークを取り除く
       strokes.current.pop();
     } else if (op.type === 'erase') {
-      // 削除時の index 順（昇順）に再挿入
-      for (const item of op.items) {
-        const idx = Math.min(item.index, strokes.current.length);
-        strokes.current.splice(idx, 0, item.stroke);
-      }
+      // 消した逆順に戻すと、消したときの index がそのまま使える
+      for (const item of [...op.items].reverse()) strokes.current.splice(item.index, 0, item.stroke);
+    } else if (op.type === 'lines') {
+      horizontalLines.current = copyLines(op.before);
     } else {
       // clear: 全ストローク・横線を復元
       strokes.current = [...op.strokes];
@@ -1251,6 +1388,7 @@ export default function JudgeSheet({
     }
     spatialGrid.current = rebuildGrid(strokes.current);
     redoStack.current.push(op);
+    syncHistory();
     redrawStaticRef.current();
     saveRef.current();
     setTick(t => t + 1);
@@ -1264,9 +1402,9 @@ export default function JudgeSheet({
     if (op.type === 'add') {
       strokes.current.push(op.stroke);
     } else if (op.type === 'erase') {
-      // 削除を再適用: 降順で splice
-      const desc = [...op.items].sort((a, b) => b.index - a.index);
-      for (const item of desc) strokes.current.splice(item.index, 1);
+      for (const item of op.items) strokes.current.splice(item.index, 1);
+    } else if (op.type === 'lines') {
+      horizontalLines.current = copyLines(op.after);
     } else {
       // clear を再適用
       strokes.current = [];
@@ -1274,6 +1412,7 @@ export default function JudgeSheet({
     }
     spatialGrid.current = rebuildGrid(strokes.current);
     undoStack.current.push(op);
+    syncHistory();
     redrawStaticRef.current();
     saveRef.current();
     setTick(t => t + 1);
@@ -1283,12 +1422,11 @@ export default function JudgeSheet({
   const clear = () => {
     cancelDrawing();
     if (strokes.current.length === 0 && horizontalLines.current.length === 0) return;
-    undoStack.current.push({
+    pushHistory({
       type: 'clear',
       strokes: [...strokes.current],
-      lines: [...horizontalLines.current],
+      lines: copyLines(horizontalLines.current),
     });
-    redoStack.current = [];
     strokes.current = [];
     horizontalLines.current = [];
     spatialGrid.current = createGrid();
@@ -1312,25 +1450,29 @@ export default function JudgeSheet({
     setSharing(true);
     setShowMoreMenu(false);
     try {
-      const { w, h } = sizeRef.current;
-      const displayName = digitalAthleteNameRef.current || athleteName || '—';
+      const { w, h } = measurePaper(strokes.current, horizontalLines.current);
+      const displayName = digitalAthleteNameRef.current?.trim() || athleteName;
+      const sessionDate = (await db.sessions.get(sessionId))?.date ?? new Date();
+      const title = sessionName || sessionId;
       const blob = await exportCurrentSheetBlob({
         apparatus,
         eJudgeCount,
         mode,
         athleteName: displayName,
-        sessionName: sessionName || sessionId,
+        sessionName: title,
+        sessionDate,
         strokes: strokes.current.map(s => ({ points: s.points, color: s.color, width: s.width })),
         lines: horizontalLines.current.length > 0 ? [...horizontalLines.current] : undefined,
         canvasW: w,
         canvasH: h,
         digitalScores: hasAnyScore(digitalScoresRef.current) ? digitalScoresRef.current : undefined,
         digitalAthleteName: digitalAthleteNameRef.current,
+        vaultView: vaultViewRef.current,
       });
-      const apparatusShort = APPARATUS_MAP[apparatus].shortName;
-      const date = new Date().toISOString().slice(0, 10);
-      const filename = `${displayName}_${apparatusShort}_${sessionName || sessionId}_${date}.png`;
-      await shareOrDownload(blob, filename);
+      const filename = buildSheetFilename(displayName || `P${pageNumber}`, [apparatus], title, sessionDate);
+      await shareFiles([new File([blob], filename, { type: 'image/png' })], filename);
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setSharing(false);
     }
@@ -1338,9 +1480,8 @@ export default function JudgeSheet({
 
   const createDefaultHorizontalLine = (): HLine => {
     const { w, h } = sizeRef.current;
-    const scoreRowTop = h - SCORE_ROW_H;
     const drawTop = LABEL_H;
-    const drawBottom = scoreRowTop;
+    const drawBottom = h;
     // 基準Y: 描画エリアの中央
     let newY = drawTop + (drawBottom - drawTop) / 2;
     // 既存線と重ならないようオフセット
@@ -1371,37 +1512,29 @@ export default function JudgeSheet({
 
   // 横線追加
   const addHorizontalLine = () => {
+    const before = copyLines(horizontalLines.current);
     horizontalLines.current.push(createDefaultHorizontalLine());
+    commitLines(before);
     redrawStaticRef.current();
-    saveRef.current();
     setTick(t => t + 1);
   };
 
   // 横線削除（最後に追加されたものを削除）
   const removeLastHorizontalLine = () => {
     if (horizontalLines.current.length === 0) return;
+    const before = copyLines(horizontalLines.current);
     horizontalLines.current.pop();
+    commitLines(before);
     redrawStaticRef.current();
-    saveRef.current();
     setTick(t => t + 1);
   };
 
-  // 跳馬画像: 左右反転
-  const toggleVtFlip = () => {
-    setVtFlip(prev => {
-      const next = !prev;
-      localStorage.setItem(VT_IMG_FLIP_KEY, String(next));
-      return next;
-    });
-  };
-  // 跳馬画像: サイズ変更（サイクル）
-  const cycleVtScale = () => {
-    setVtScale(prev => {
-      const idx = VT_SCALE_OPTIONS.indexOf(prev);
-      const next = VT_SCALE_OPTIONS[(idx + 1) % VT_SCALE_OPTIONS.length];
-      localStorage.setItem(VT_IMG_SCALE_KEY, String(next));
-      return next;
-    });
+  // 跳馬画像の向き・大きさ。手書きと重なりが変わるので、この用紙と一緒に保存する
+  const changeVaultView = (patch: Partial<VaultView>) => {
+    const next = { ...vaultViewRef.current, ...patch };
+    showVaultView(next);
+    saveVaultView(next);
+    saveRef.current();
   };
 
   // 採点画面を離れる前に IndexedDB の完了を待つ。失敗時はメモを画面に残す。
@@ -1419,12 +1552,7 @@ export default function JudgeSheet({
 
   const handleApparatusChange = async (a: Apparatus) => {
     if (!await saveBeforeNavigation()) return;
-    if (onApparatusChange) {
-      onApparatusChange(a);
-    } else {
-      const path = judgeMode === 'E' ? `/judge/${a}/e?eCount=${eJudgeCount}` : `/judge/${a}/d`;
-      navigate(path, { replace: true });
-    }
+    onApparatusChange?.(a);
   };
 
   const handleBack = async () => {
@@ -1492,7 +1620,7 @@ export default function JudgeSheet({
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
+      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex flex-wrap items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1501,7 +1629,7 @@ export default function JudgeSheet({
              }
            }}>
         {/* ストップウォッチ（左端・大きめ） */}
-        <Stopwatch key={recordId} />
+        <Stopwatch key={recordId} apparatus={apparatus} />
         <div className="w-px h-6 bg-gray-300 shrink-0" />
 
         {/* ペン（色＋太さをポップオーバーに集約） */}
@@ -1541,16 +1669,16 @@ export default function JudgeSheet({
         <div className="w-px h-6 bg-gray-300" />
 
         {/* Undo / Redo */}
-        <button onClick={undo}
-          title="元に戻す"
+        <button onClick={undo} disabled={!canUndo}
+          title="元に戻す" aria-label="元に戻す"
           className="px-2 py-1.5 rounded-lg text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 min-h-[44px] min-w-[44px]">
+                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px]">
           ↩
         </button>
-        <button onClick={redo}
-          title="やり直し"
+        <button onClick={redo} disabled={!canRedo}
+          title="やり直し" aria-label="やり直し"
           className="px-2 py-1.5 rounded-lg text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300
-                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 min-h-[44px] min-w-[44px]">
+                     hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px]">
           ↪
         </button>
 
@@ -1559,14 +1687,14 @@ export default function JudgeSheet({
           <>
             <div className="w-px h-6 bg-gray-300" />
             <button onClick={addHorizontalLine}
-              title="横線を追加"
-              className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+              title="横線を追加" aria-label="横線を追加"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                          bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <path d="M3 12h18" />
                 <path d="M12 5v4M12 15v4" />
               </svg>
-              横線
+              <span className="toolbar-label">横線</span>
             </button>
           </>
         )}
@@ -1602,19 +1730,19 @@ export default function JudgeSheet({
           </div>
         )}
         {onBack && (
-          <button onClick={handleBack}
+          <button onClick={handleBack} title="戻る" aria-label="戻る"
             className="ml-auto shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
                        bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
                        hover:bg-gray-200 dark:hover:bg-gray-600">
-            ← 戻る
+            ← <span className="toolbar-nav-label">戻る</span>
           </button>
         )}
         <button onClick={handleHome}
           className={`${onBack ? '' : 'ml-auto'} shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
                       bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
                       hover:bg-gray-200 dark:hover:bg-gray-600`}
-          title="ホーム">
-          ⌂ ホーム
+          title="ホーム" aria-label="ホーム">
+          ⌂ <span className="toolbar-nav-label">ホーム</span>
         </button>
       </div>
 
@@ -1678,9 +1806,9 @@ export default function JudgeSheet({
           )}
           {apparatus === 'VT' && (
             <>
-              <button onClick={() => { toggleVtFlip(); setShowMoreMenu(false); }}
+              <button onClick={() => { changeVaultView({ flip: !vaultView.flip }); setShowMoreMenu(false); }}
                 className={`flex items-center gap-2 px-3 py-2 text-sm text-left min-h-[40px] hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                  vtFlip ? 'text-accent font-bold' : 'text-gray-700 dark:text-gray-200'
+                  vaultView.flip ? 'text-accent font-bold' : 'text-gray-700 dark:text-gray-200'
                 }`}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3" />
@@ -1689,14 +1817,14 @@ export default function JudgeSheet({
                 </svg>
                 跳馬画像を反転
               </button>
-              <button onClick={() => { cycleVtScale(); setShowMoreMenu(false); }}
+              <button onClick={() => { changeVaultView({ scale: nextVaultScale(vaultView.scale) }); setShowMoreMenu(false); }}
                 className="flex items-center gap-2 px-3 py-2 text-sm text-left text-gray-700 dark:text-gray-200 min-h-[40px] hover:bg-gray-100 dark:hover:bg-gray-700">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8" />
                   <path d="M21 21l-4.35-4.35" />
                   <path d="M11 8v6M8 11h6" />
                 </svg>
-                跳馬画像のサイズ ({Math.round(vtScale * 100)}%)
+                跳馬画像のサイズ ({Math.round(vaultView.scale * 100)}%)
               </button>
             </>
           )}

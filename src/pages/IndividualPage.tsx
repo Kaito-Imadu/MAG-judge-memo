@@ -1,12 +1,14 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
-import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
+import MissingSession from '../components/MissingSession';
+import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 
 // サムネイル描画用定数
@@ -18,82 +20,18 @@ interface AppPageState {
   totalPages: number;
 }
 
-function drawThumbnail(
-  canvas: HTMLCanvasElement,
-  rec: MemoRecord | undefined,
-  apparatus: Apparatus,
-  eJudgeCount: number,
-  vaultImg: HTMLImageElement | null,
-) {
-  const c = canvas.getContext('2d');
-  if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = THUMB_W * dpr;
-  canvas.height = THUMB_H * dpr;
-  c.scale(dpr, dpr);
-  c.clearRect(0, 0, THUMB_W, THUMB_H);
-
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  const srcW = rec?.canvasW ?? 1024;
-  const srcH = rec?.canvasH ?? 700;
-  const sheet = renderSheetCanvas({
-    w: srcW,
-    h: srcH,
-    apparatus,
-    eJudgeCount,
-    mode: 'individual',
-    athleteName: '',
-    strokes: rec?.strokes ?? [],
-    lines: rec?.lines,
-    vaultImg: apparatus === 'VT' ? vaultImg : null,
-    digitalScores: rec?.digitalScores,
-  });
-
-  const sheetW = sheet.width;
-  const sheetH = sheet.height;
-  const scale = Math.min(THUMB_W / sheetW, THUMB_H / sheetH);
-  const drawW = sheetW * scale;
-  const drawH = sheetH * scale;
-  const offX = (THUMB_W - drawW) / 2;
-  const offY = (THUMB_H - drawH) / 2;
-  c.drawImage(sheet, offX, offY, drawW, drawH);
-
-  c.strokeStyle = '#e0e0e0';
-  c.lineWidth = 1;
-  c.strokeRect(0, 0, THUMB_W, THUMB_H);
-
-  if (!hasMemoContent(rec)) {
-    c.fillStyle = '#ffffffcc';
-    c.fillRect(0, 0, THUMB_W, THUMB_H);
-    c.fillStyle = '#999';
-    c.font = '12px "Noto Sans JP", sans-serif';
-    c.textAlign = 'center';
-    c.fillText('未記入', THUMB_W / 2, THUMB_H / 2 + 4);
-  }
-}
-
-function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete }: {
+function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, onClick, onDelete }: {
   page: number;
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
-  vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
   onDelete: () => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
-    }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
-
+  const cardRef = useScrollToActive(isActive);
   return (
-    <div
+    <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
                   ${
         isActive
@@ -101,12 +39,11 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onCl
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
       <button onClick={onClick} className="w-full active:scale-95">
-        <canvas ref={canvasRef}
-          style={{ width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}`, maxWidth: THUMB_W }}
-          className="rounded" />
+        <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="individual"
+          width={THUMB_W} height={THUMB_H} />
       </button>
       <div className="flex items-center gap-1 w-full px-1">
-        <button onClick={onClick} className={`text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
+        <button onClick={onClick} className={`min-h-[44px] min-w-[44px] text-left text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
           #{page}
         </button>
         {hasMemoContent(rec) ? (
@@ -115,7 +52,7 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onCl
           <span className="text-gray-400 text-[10px] ml-auto">未記入</span>
         )}
         <button onClick={onDelete}
-          className="text-danger text-[10px] font-bold px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20">
+          className="text-danger text-xs font-bold px-3 min-h-[44px] rounded hover:bg-red-50 dark:hover:bg-red-900/20">
           削除
         </button>
       </div>
@@ -138,11 +75,11 @@ export default function IndividualPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
+  const [missing, setMissing] = useState(false);
   const [apparatus, setApparatus] = useState<Apparatus>('FX');
   const [pageStateByApp, setPageStateByApp] = useState<Partial<Record<Apparatus, AppPageState>>>({});
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
-  const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
   const [deletedPage, setDeletedPage] = useState<(PageRemoval & { apparatus: Apparatus }) | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
@@ -170,9 +107,11 @@ export default function IndividualPage() {
       recs.sort((a, b) => a.pageNumber - b.pageNumber);
       setPageRecords(recs);
       setPageStateByApp(initStateFromRecords(recs));
+      // 最後に記入した種目から再開する
+      const latest = recs.filter(hasMemoContent).sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt))[0];
+      if (latest) setApparatus(latest.apparatus);
       if (s) setSession(s);
-      const img = await loadVaultImage();
-      if (!cancelled) setVaultImg(img);
+      setMissing(!s);
     })();
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -220,6 +159,7 @@ export default function IndividualPage() {
     });
   };
 
+  if (missing) return <MissingSession />;
   if (!session || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `individual:${sessionId}:${apparatus}:${currentPage}`;
@@ -243,26 +183,26 @@ export default function IndividualPage() {
     <>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={goPrev} disabled={currentPage <= 1}
-        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[28px]">
+        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[44px]">
         ◀
       </button>
-      <button onClick={openPageList}
+      <button onClick={openPageList} title="ページ一覧を開く"
         className="text-xs text-gray-600 dark:text-gray-300 font-mono min-w-[40px] text-center
-                   hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[28px]">
+                   hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[44px]">
         {currentPage} / {totalPages}
       </button>
       <button onClick={goNext} disabled={currentPage >= totalPages}
-        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[28px]">
+        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[44px]">
         ▶
       </button>
       <button onClick={openPageList}
-        className="px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[28px]
+        className="toolbar-duplicate px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[44px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>
-      <button onClick={addPage}
-        className="px-2 py-0.5 rounded text-xs bg-accent text-white font-bold min-h-[28px]">
-        + 次のページ
+      <button onClick={addPage} title="次のページを追加" aria-label="次のページを追加"
+        className="px-2 py-0.5 rounded text-xs bg-accent text-white font-bold min-h-[44px]">
+        + <span className="toolbar-nav-label">次のページ</span>
       </button>
     </>
   );
@@ -276,7 +216,6 @@ export default function IndividualPage() {
           key={`${recordId}:${sheetRevision}`}
           ref={sheetRef}
           apparatus={apparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}
@@ -306,12 +245,12 @@ export default function IndividualPage() {
               </h3>
               <div className="flex items-center gap-2">
                 <button onClick={addPage}
-                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-accent text-white font-bold text-sm">
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm">
                   + ページ追加
                 </button>
                 {deletedPage?.apparatus === apparatus && (
                   <button onClick={undoDeletePage}
-                    className="px-4 py-1.5 min-h-[36px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
+                    className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
                                dark:bg-amber-900/30 dark:text-amber-300">
                     削除を取り消し
                   </button>
@@ -336,7 +275,6 @@ export default function IndividualPage() {
                       rec={rec}
                       apparatus={apparatus}
                       eJudgeCount={session.eJudgeCount}
-                      vaultImg={vaultImg}
                       isActive={page === currentPage}
                       onClick={() => jumpToPage(page)}
                       onDelete={() => deletePage(page)}

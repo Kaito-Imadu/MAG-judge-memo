@@ -4,10 +4,12 @@
  * 共有画像に2段スコアバーとして焼き込む。
  */
 import type { Apparatus, DigitalScores } from '../types';
-import type { StrokeData } from '../db/database';
+import type { StrokeData, VaultView } from '../db/database';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
-import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, eFinalDecimals, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
+import { safeCanvasScale } from './share';
+import { loadVaultView } from './vaultView';
+import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
 
 // JudgeSheet と同じ定数
 const LABEL_H = 52;
@@ -89,6 +91,7 @@ interface RenderOptions {
   vaultImg?: HTMLImageElement | null;
   digitalScores?: DigitalScores;
   digitalAthleteName?: string;
+  vaultView?: VaultView;   // 未保存の旧データは最後に選んだ見せ方で描く
   renderScale?: number;
 }
 
@@ -161,7 +164,6 @@ function drawScoreFooter(
 
   const eFinalVal = digitalScores ? getEFinal(digitalScores) : undefined;
   const finalVal = digitalScores ? calcFinal(digitalScores, apparatus) : undefined;
-  const decimals = eFinalDecimals(eArr);
   const bonusEnabled = isBonusApplicable(apparatus);
 
   c.save();
@@ -194,17 +196,17 @@ function drawScoreFooter(
   const lowerCells: ScoreCell[] = [
     {
       label: 'D',
-      value: formatScore(digitalScores?.d, 1),
+      value: formatNatural(digitalScores?.d),
       missing: typeof digitalScores?.d !== 'number',
     },
     {
       label: 'E決定',
-      value: formatScore(eFinalVal, decimals),
+      value: formatScore(eFinalVal, E_FINAL_DECIMALS),
       missing: typeof eFinalVal !== 'number',
     },
     {
       label: 'ND',
-      value: formatScore(digitalScores?.nd ?? 0, 1),
+      value: formatNatural(digitalScores?.nd ?? 0),
     },
   ];
 
@@ -232,11 +234,12 @@ function drawScoreFooter(
  * 返される Canvas は CSS ピクセルサイズ (w × (h + スコアバー高)) で描画済み。
  */
 export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
-  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName, renderScale = 1 } = opts;
+  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName } = opts;
   const outH = h + SHEET_SCORE_FOOTER_H;
+  const renderScale = safeCanvasScale(w, outH, opts.renderScale ?? 1);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(w * renderScale);
-  canvas.height = Math.ceil(outH * renderScale);
+  canvas.width = Math.floor(w * renderScale);
+  canvas.height = Math.floor(outH * renderScale);
   const c = canvas.getContext('2d')!;
   c.scale(renderScale, renderScale);
 
@@ -293,7 +296,8 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
     const drawAreaBottom = scoreRowTop;
     const drawAreaH = drawAreaBottom - drawAreaTop;
     const drawAreaW = mainW;
-    const fitScale = Math.min(
+    const view = opts.vaultView ?? loadVaultView();
+    const fitScale = view.scale * Math.min(
       (drawAreaW * 0.8) / vaultImg.width,
       (drawAreaH * 0.8) / vaultImg.height,
     );
@@ -305,6 +309,7 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
     c.save();
     c.globalAlpha = 0.25;
     c.translate(cx, cy);
+    if (view.flip) c.scale(-1, 1);
     c.drawImage(vaultImg, -imgW / 2, -imgH / 2, imgW, imgH);
     c.restore();
   }

@@ -1,90 +1,42 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useMemo } from 'react';
+import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { MemoRecord } from '../db/database';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
-import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import SheetThumbnail from '../components/SheetThumbnail';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
+import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
+import { trialRecordId } from '../utils/trialAthletes';
 
 const THUMB_W = 420;
 const THUMB_H = 252;
 
-function drawThumbnail(
-  canvas: HTMLCanvasElement,
-  rec: MemoRecord | undefined,
-  apparatus: Apparatus,
-  athleteName: string,
-  eJudgeCount: number,
-  vaultImg: HTMLImageElement | null,
-) {
-  const c = canvas.getContext('2d');
-  if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = THUMB_W * dpr;
-  canvas.height = THUMB_H * dpr;
-  c.scale(dpr, dpr);
-  c.clearRect(0, 0, THUMB_W, THUMB_H);
-
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  const srcW = rec?.canvasW ?? 1024;
-  const srcH = rec?.canvasH ?? 700;
-  const sheet = renderSheetCanvas({
-    w: srcW,
-    h: srcH,
-    apparatus,
-    eJudgeCount,
-    mode: 'trial',
-    athleteName,
-    strokes: rec?.strokes ?? [],
-    lines: rec?.lines,
-    vaultImg: apparatus === 'VT' ? vaultImg : null,
-    digitalScores: rec?.digitalScores,
-  });
-  const sheetW = sheet.width;
-  const sheetH = sheet.height;
-  const scale = Math.min(THUMB_W / sheetW, THUMB_H / sheetH);
-  const drawW = sheetW * scale;
-  const drawH = sheetH * scale;
-  const dx = (THUMB_W - drawW) / 2;
-  const dy = (THUMB_H - drawH) / 2;
-  c.drawImage(sheet, dx, dy, drawW, drawH);
-}
-
-function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActive, onClick, rank }: {
+function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick, rank }: {
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   athleteName: string;
   eJudgeCount: number;
-  vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
   rank?: number;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, athleteName, eJudgeCount, vaultImg);
-    }
-  }, [rec, apparatus, athleteName, eJudgeCount, vaultImg]);
-
   const ds = rec?.digitalScores;
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
   const decimals = E_FINAL_DECIMALS;
+  const cardRef = useScrollToActive(isActive);
 
   return (
-    <div
+    <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
                   ${
         isActive
@@ -92,9 +44,8 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActiv
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
       <button onClick={onClick} className="w-full active:scale-95 relative">
-        <canvas ref={canvasRef}
-          style={{ width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}` }}
-          className="rounded" />
+        <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="trial" athleteName={athleteName}
+          width={THUMB_W} height={THUMB_H} />
         {rank !== undefined && (
           <span
             className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-md text-xs font-bold leading-tight shadow
@@ -120,9 +71,9 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, vaultImg, isActiv
       </div>
       {ds && (
         <div className="flex items-center gap-2 w-full px-1 text-xs font-mono text-gray-600 dark:text-gray-400">
-          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.d, 1) || '-'}</span></span>
+          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.d) || '-'}</span></span>
           <span>E <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(eFinalVal, decimals) || '-'}</span></span>
-          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.nd ?? 0, 1)}</span></span>
+          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.nd ?? 0)}</span></span>
           {bonus > 0 && <span className="text-success font-bold">{formatBonus(bonus)}</span>}
           <span className="ml-auto text-primary dark:text-accent font-bold text-sm">{formatScore(finalVal, FINAL_SCORE_DECIMALS) || '-'}</span>
         </div>
@@ -138,25 +89,16 @@ export default function TrialJudgePage() {
     apparatus: string;
   }>();
   const navigate = useNavigate();
-  const session = useLiveQuery(() => sessionId ? db.sessions.get(sessionId) : undefined, [sessionId]);
+  const session = useLiveQuery(async () => (sessionId && await db.sessions.get(sessionId)) || null, [sessionId]);
   const [showListPanel, setShowListPanel] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
   const [listQuery, setListQuery] = useState('');
-  const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
   const { sheetRef, busy, run } = useSheetPageAction();
   const data = useSessionScores(showListPanel ? sessionId : undefined);
 
   const athleteName = athlete ?? '';
   const currentApparatus = (apparatus?.toUpperCase() ?? 'FX') as Apparatus;
-
-  // VT 画像はサムネで使うので遅延ロード（一度ロードしたらキャッシュ）
-  useEffect(() => {
-    if (vaultImg) return;
-    if (listApparatus === 'VT' || currentApparatus === 'VT') {
-      loadVaultImage().then(setVaultImg);
-    }
-  }, [listApparatus, currentApparatus, vaultImg]);
 
   // 現在の listApparatus の選手一覧（決定点で順位付け）
   const listRows = useMemo(() => {
@@ -175,9 +117,14 @@ export default function TrialJudgePage() {
     return listRows.filter(r => r.item.name.toLowerCase().includes(q));
   }, [listRows, listQuery]);
 
+  if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId || !sessionId) return null;
+  // 一覧に無い選手や種目のまま採点すると、どこからも開けない記録ができてしまう
+  if (!APPARATUS_MAP[currentApparatus] || !session.athletes.includes(athleteName)) {
+    return <Navigate to={`/trial/${sessionId}`} replace />;
+  }
 
-  const recordId = `trial:${sessionId}:${athleteName}:${currentApparatus}`;
+  const recordId = trialRecordId(sessionId, athleteName, currentApparatus);
 
   const handleApparatusChange = (a: Apparatus) => {
     navigate(`/trial/${sessionId}/judge/${encodeURIComponent(athleteName)}/${a}`, { replace: true });
@@ -231,17 +178,17 @@ export default function TrialJudgePage() {
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={openListPanel}
         title="一覧を表示"
-        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        className="toolbar-duplicate flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
         <span>📋</span>
         <span>一覧</span>
       </button>
       <button onClick={() => run(() => setShowRanking(true))}
-        title="ランキングを表示"
-        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        title="ランキングを表示" aria-label="順位"
+        className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
         <span>🏆</span>
-        <span>順位</span>
+        <span className="toolbar-label">順位</span>
       </button>
     </>
   );
@@ -252,7 +199,6 @@ export default function TrialJudgePage() {
         <JudgeSheet
           ref={sheetRef}
           apparatus={currentApparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}
@@ -339,7 +285,6 @@ export default function TrialJudgePage() {
                         apparatus={listApparatus}
                         athleteName={r.item.name}
                         eJudgeCount={session.eJudgeCount}
-                        vaultImg={vaultImg}
                         isActive={isActive}
                         rank={r.rank}
                         onClick={() => jumpTo(r.item.name, listApparatus)}

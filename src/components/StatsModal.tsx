@@ -265,6 +265,8 @@ export default function StatsModal({
         canvas: canvas ?? undefined,
         deviationRows: currentTab === 'deviation' ? deviationRows ?? undefined : undefined,
       });
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setSharing(false);
     }

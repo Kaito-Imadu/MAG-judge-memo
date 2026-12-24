@@ -1,5 +1,6 @@
 import type { Apparatus } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
+import { canvasToBlob, formatDate, sanitizeFilename, shareFiles } from './share';
 
 // 共通ヘッダー/フッター付きでCanvasをラップした PNG を生成して共有する。
 // canvas: ライブで描画済みの<canvas> 参照（StatsModal の中身のCanvas）
@@ -10,13 +11,6 @@ const FOOTER_H = 32;
 const PAD = 24;
 const PRIMARY = '#1B4F72';
 const TEXT_MUTED = '#6B7280';
-
-function formatJaDate(d: Date): string {
-  const y = d.getFullYear();
-  const m = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
 
 function tabTitle(tab: string, mode: 'trial' | 'competition', metric: string, apparatus?: Apparatus): string {
   const metricMap: Record<string, string> = { d: 'D', eFinal: 'E決定', nd: 'ND', final: '決定点' };
@@ -37,28 +31,6 @@ function tabTitle(tab: string, mode: 'trial' | 'competition', metric: string, ap
     default:
       return '📊 統計';
   }
-}
-
-function sanitizeFilename(s: string): string {
-  return s.replace(/[\\/:*?"<>|]/g, '_');
-}
-
-async function shareOrDownload(blob: Blob, filename: string, title: string): Promise<void> {
-  const file = new File([blob], filename, { type: 'image/png' });
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title });
-      return;
-    } catch {
-      return;
-    }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function drawHeader(c: CanvasRenderingContext2D, w: number, title: string, subtitle: string): void {
@@ -218,7 +190,7 @@ export interface ExportStatsOpts {
 
 export async function exportStats(opts: ExportStatsOpts): Promise<{ shared: boolean }> {
   const title = tabTitle(opts.tab, opts.mode, opts.metric, opts.apparatus);
-  const subtitle = `${opts.sessionName}  /  ${formatJaDate(opts.sessionDate)}${
+  const subtitle = `${opts.sessionName}  /  ${formatDate(opts.sessionDate)}${
     opts.mode === 'competition' && opts.apparatus
       ? `  /  ${opts.apparatus} ${APPARATUS_MAP[opts.apparatus].name}`
       : ''
@@ -235,9 +207,9 @@ export async function exportStats(opts: ExportStatsOpts): Promise<{ shared: bool
     const c = inner.getContext('2d')!;
     drawHeader(c, w, title, subtitle);
     drawFooter(c, w, totalH, `E審判 ${opts.eJudgeCount}名`);
-    const blob = await new Promise<Blob>((resolve) => inner.toBlob((b) => resolve(b!), 'image/png'));
-    const fname = `${sanitizeFilename(opts.sessionName)}_偏差値_${formatJaDate(opts.sessionDate)}.png`;
-    await shareOrDownload(blob, fname, title);
+    const blob = await canvasToBlob(inner);
+    const fname = `${sanitizeFilename(opts.sessionName)}_偏差値_${formatDate(opts.sessionDate)}.png`;
+    await shareFiles([new File([blob], fname, { type: 'image/png' })], title);
     return { shared: true };
   }
 
@@ -247,9 +219,9 @@ export async function exportStats(opts: ExportStatsOpts): Promise<{ shared: bool
     return { shared: false };
   }
   const src = opts.canvas;
-  // src は DPR 込みの実ピクセル。表示サイズ（CSS）から取得。
+  // src は DPR 込みの実ピクセル。高さは CSS が auto なので、幅の比率から求める
   const cssW = parseInt(src.style.width, 10) || src.width;
-  const cssH = parseInt(src.style.height, 10) || src.height;
+  const cssH = Math.round(cssW * src.height / src.width);
 
   const w = Math.max(1080, cssW + PAD * 2);
   const innerW = cssW;
@@ -270,13 +242,13 @@ export async function exportStats(opts: ExportStatsOpts): Promise<{ shared: bool
   c.drawImage(src, innerX, HEADER_H + 16, innerW, cssH);
   drawFooter(c, w, totalH, `E審判 ${opts.eJudgeCount}名`);
 
-  const blob = await new Promise<Blob>((resolve) => out.toBlob((b) => resolve(b!), 'image/png'));
+  const blob = await canvasToBlob(out);
   const tabSlug = opts.tab === 'hist' ? 'ヒストグラム'
     : opts.tab === 'box' ? '箱ひげ'
     : opts.tab === 'radar' ? 'レーダー'
     : opts.tab === 'bias' ? 'E審判バイアス'
     : opts.tab;
-  const fname = `${sanitizeFilename(opts.sessionName)}_${tabSlug}_${formatJaDate(opts.sessionDate)}.png`;
-  await shareOrDownload(blob, fname, title);
+  const fname = `${sanitizeFilename(opts.sessionName)}_${tabSlug}_${formatDate(opts.sessionDate)}.png`;
+  await shareFiles([new File([blob], fname, { type: 'image/png' })], title);
   return { shared: true };
 }

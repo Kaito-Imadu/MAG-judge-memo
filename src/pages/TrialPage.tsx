@@ -6,22 +6,23 @@ import { APPARATUS_LIST } from '../constants/apparatus';
 import type { Apparatus } from '../types';
 import {
   exportAthleteSheet,
-  shareOrDownload,
   buildSheetFilename,
   generateBulkSheets,
-  shareOrDownloadMultiple,
 } from '../utils/exportSheet';
+import { shareFiles } from '../utils/share';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useThemeColor } from '../hooks/useThemeColor';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import { formatScore, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { hasMemoContent } from '../utils/memoContent';
+import { moveTrialAthlete, renameTrialAthlete } from '../utils/trialAthletes';
 
 export default function TrialPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   useThemeColor('brand');
   const navigate = useNavigate();
-  const session = useLiveQuery(() => sessionId ? db.sessions.get(sessionId) : undefined, [sessionId]);
+  const session = useLiveQuery(async () => (sessionId && await db.sessions.get(sessionId)) || null, [sessionId]);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedAthlete = searchParams.get('athlete');
   const selectedAthlete = requestedAthlete && session?.athletes.includes(requestedAthlete)
@@ -38,6 +39,8 @@ export default function TrialPage() {
   // セッション名インライン編集
   const [editingSessionName, setEditingSessionName] = useState(false);
   const [sessionNameDraft, setSessionNameDraft] = useState('');
+  // 選手名の変更（採点メモは引き継ぐ）
+  const [renaming, setRenaming] = useState<{ from: string; draft: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [showRanking, setShowRanking] = useState(false);
   const sessionScores = useSessionScores(sessionId);
@@ -62,7 +65,7 @@ export default function TrialPage() {
   const addBulkAthletes = async () => {
     if (!session || !bulkText.trim()) return;
     const names = [...new Set(bulkText
-      .split(/[\n,、。]/)
+      .split(/[\r\n\t,，、。]+/)
       .map(n => n.trim())
       .filter(n => n.length > 0 && !session.athletes.includes(n)))];
     if (names.length === 0) {
@@ -80,7 +83,9 @@ export default function TrialPage() {
 
   const removeAthlete = async (name: string) => {
     if (!session) return;
-    if (!window.confirm(`「${name}」を削除しますか？`)) return;
+    const scored = scoredCountOf(name);
+    const warning = scored > 0 ? `\n記録済みの ${scored} 種目の採点メモも消え、元に戻せません。` : '';
+    if (!window.confirm(`「${name}」を削除しますか？${warning}`)) return;
     await db.transaction('rw', db.sessions, db.memoRecords, async () => {
       await db.sessions.where('id').equals(session.id).modify(s => {
         s.athletes = s.athletes.filter(a => a !== name);
@@ -94,6 +99,20 @@ export default function TrialPage() {
       next.delete(name);
       return next;
     });
+  };
+
+  const commitAthleteName = async () => {
+    if (!session || !renaming) return;
+    const { from: name, draft } = renaming;
+    const next = draft.trim();
+    setRenaming(null);
+    if (!next || next === name) return;
+    if (!await renameTrialAthlete(session.id, name, next)) {
+      window.alert(`「${next}」はすでに登録されています。`);
+      return;
+    }
+    setSelectedAthlete(next);
+    setCheckedAthletes(prev => new Set([...prev].map(a => a === name ? next : a)));
   };
 
   const scoredCountOf = (athlete: string) =>
@@ -159,13 +178,17 @@ export default function TrialPage() {
     }
     setExporting(true);
     try {
-      const result = await exportAthleteSheet(sessionId, selectedAthlete, session.name, session.eJudgeCount);
+      const result = await exportAthleteSheet(
+        sessionId, selectedAthlete, session.name, session.date, session.eJudgeCount,
+      );
       if (!result) {
         window.alert('採点済みの種目がありません。');
         return;
       }
-      const filename = buildSheetFilename(selectedAthlete, result.scored, session.name);
-      await shareOrDownload(result.blob, filename);
+      const filename = buildSheetFilename(selectedAthlete, result.scored, session.name, session.date);
+      await shareFiles([new File([result.blob], filename, { type: 'image/png' })], filename);
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setExporting(false);
     }
@@ -183,6 +206,7 @@ export default function TrialPage() {
         sessionId,
         targets,
         session.name,
+        session.date,
         session.eJudgeCount,
         (done, total, name) => setBulkProgress({ done, total, name }),
       );
@@ -190,7 +214,12 @@ export default function TrialPage() {
         window.alert('採点済みの種目がある選手がいませんでした。');
         return;
       }
-      await shareOrDownloadMultiple(result.items, session.name);
+      await shareFiles(
+        result.items.map(it => new File([it.blob], it.filename, { type: 'image/png' })),
+        `${session.name} 採点結果`,
+      );
+    } catch {
+      window.alert('画像を作成できませんでした。人数を減らして、もう一度お試しください。');
     } finally {
       setBulkExporting(false);
       setBulkProgress(null);
@@ -210,6 +239,7 @@ export default function TrialPage() {
     setSessionNameDraft('');
   };
 
+  if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId) return null;
 
   const allCheckableSelected =
@@ -281,7 +311,7 @@ export default function TrialPage() {
           {/* 一括入力パネル */}
           {showBulk && (
             <div className="p-2 border-b border-gray-200 dark:border-gray-700 bg-accent/5">
-              <p className="text-xs text-gray-500 mb-1">改行・コンマで区切って入力</p>
+              <p className="text-xs text-gray-500 mb-1">改行・読点・コンマで区切って入力（表計算からの貼り付けも可）</p>
               <textarea
                 id="bulk-input"
                 value={bulkText}
@@ -296,7 +326,7 @@ export default function TrialPage() {
                   追加
                 </button>
                 <button onClick={() => { setShowBulk(false); setBulkText(''); }}
-                  className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700 rounded hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800">
+                  className="px-3 py-1.5 text-sm text-gray-500 hover:text-gray-700 min-h-[44px] rounded hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-800">
                   キャンセル
                 </button>
               </div>
@@ -305,13 +335,13 @@ export default function TrialPage() {
 
           {/* 一括共有ツールバー（採点済みがいる場合のみ） */}
           {checkableAthletes.length > 0 && (
-            <div className="px-3 py-2 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 flex items-center gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none">
+            <div className="px-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 flex items-center gap-2">
+              <label className="min-h-[44px] flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-400 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={allCheckableSelected}
                   onChange={toggleCheckAll}
-                  className="w-4 h-4 accent-accent cursor-pointer"
+                  className="w-5 h-5 accent-accent cursor-pointer"
                 />
                 <span>全選択</span>
               </label>
@@ -346,7 +376,7 @@ export default function TrialPage() {
                       disabled={!checkable}
                       checked={checkable && checked}
                       onChange={() => checkable && toggleCheck(name)}
-                      className="w-4 h-4 accent-accent cursor-pointer disabled:cursor-not-allowed"
+                      className="w-5 h-5 accent-accent cursor-pointer disabled:cursor-not-allowed"
                     />
                   </label>
                   <button onClick={() => setSelectedAthlete(name)}
@@ -433,7 +463,35 @@ export default function TrialPage() {
           {selectedAthlete ? (
             <div className="my-auto mx-auto w-full max-w-2xl">
               <div className="mb-5 sm:mb-7 flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-slate-300 dark:border-slate-700 pb-3">
-                <h2 className="min-w-0 break-all text-2xl sm:text-3xl font-bold tracking-tight">{selectedAthlete}</h2>
+                {renaming?.from === selectedAthlete ? (
+                  <input autoFocus aria-label="選手名を変更" value={renaming.draft}
+                    onChange={e => setRenaming({ from: selectedAthlete, draft: e.target.value })}
+                    onKeyDown={e => {
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                      if (e.key === 'Enter') e.currentTarget.blur();
+                      else if (e.key === 'Escape') setRenaming(null);
+                    }}
+                    onBlur={() => void commitAthleteName()}
+                    className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-accent bg-white px-2 text-2xl font-bold dark:bg-gray-800" />
+                ) : (
+                  <h2 className="min-w-0 break-all text-2xl sm:text-3xl font-bold tracking-tight">{selectedAthlete}</h2>
+                )}
+                <div className="mr-auto flex gap-1">
+                  {([
+                    { label: '名前を変更', onClick: () => setRenaming({ from: selectedAthlete, draft: selectedAthlete }), disabled: false },
+                    { label: '↑', title: '順番を1つ上げる', onClick: () => moveTrialAthlete(session.id, selectedAthlete, -1),
+                      disabled: session.athletes[0] === selectedAthlete },
+                    { label: '↓', title: '順番を1つ下げる', onClick: () => moveTrialAthlete(session.id, selectedAthlete, 1),
+                      disabled: session.athletes.at(-1) === selectedAthlete },
+                  ]).map(({ label, title, onClick, disabled }) => (
+                    <button key={label} title={title} aria-label={title} disabled={disabled}
+                      onClick={() => void onClick()}
+                      className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 dark:border-slate-600 px-3 text-sm font-bold
+                                 text-slate-600 dark:text-slate-300 hover:border-accent hover:text-accent disabled:opacity-30">
+                      {label}
+                    </button>
+                  ))}
+                </div>
                 <span className="shrink-0 text-sm font-medium text-slate-600 dark:text-slate-300">記録済み <strong className="text-success tabular-nums">{selectedScoredCount} / 6</strong> 種目</span>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3">

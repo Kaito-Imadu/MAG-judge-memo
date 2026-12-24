@@ -1,111 +1,45 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord, Rotation } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
-import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
+import SheetThumbnail from '../components/SheetThumbnail';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import AddRotationModal from '../components/AddRotationModal';
 import EditRotationModal from '../components/EditRotationModal';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
+import { useScrollToActive } from '../hooks/useScrollToActive';
 
 // サムネイル描画用定数（内部解像度。表示は列幅にフィット）
 const THUMB_W = 420;
 const THUMB_H = 252;
-function drawThumbnail(
-  canvas: HTMLCanvasElement,
-  rec: MemoRecord | undefined,
-  apparatus: Apparatus,
-  eJudgeCount: number,
-  vaultImg: HTMLImageElement | null,
-) {
-  const c = canvas.getContext('2d');
-  if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = THUMB_W * dpr;
-  canvas.height = THUMB_H * dpr;
-  c.scale(dpr, dpr);
-  c.clearRect(0, 0, THUMB_W, THUMB_H);
-
-  // 背景
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  // フルサイズで採点シートを描画してフィット縮小
-  const srcW = rec?.canvasW ?? 1024;
-  const srcH = rec?.canvasH ?? 700;
-  const sheet = renderSheetCanvas({
-    w: srcW,
-    h: srcH,
-    apparatus,
-    eJudgeCount,
-    mode: 'competition',
-    athleteName: '',
-    strokes: rec?.strokes ?? [],
-    lines: rec?.lines,
-    vaultImg: apparatus === 'VT' ? vaultImg : null,
-    digitalScores: rec?.digitalScores,
-    digitalAthleteName: rec?.digitalAthleteName,
-  });
-
-  const sheetW = sheet.width;
-  const sheetH = sheet.height;
-  const scale = Math.min(THUMB_W / sheetW, THUMB_H / sheetH);
-  const drawW = sheetW * scale;
-  const drawH = sheetH * scale;
-  const offX = (THUMB_W - drawW) / 2;
-  const offY = (THUMB_H - drawH) / 2;
-  c.drawImage(sheet, offX, offY, drawW, drawH);
-
-  // 枠線
-  c.strokeStyle = '#e0e0e0';
-  c.lineWidth = 1;
-  c.strokeRect(0, 0, THUMB_W, THUMB_H);
-
-  // 未記入の場合は半透明オーバーレイ + ラベル
-  if (!hasMemoContent(rec)) {
-    c.fillStyle = '#ffffffcc';
-    c.fillRect(0, 0, THUMB_W, THUMB_H);
-    c.fillStyle = '#999';
-    c.font = '12px "Noto Sans JP", sans-serif';
-    c.textAlign = 'center';
-    c.fillText('未記入', THUMB_W / 2, THUMB_H / 2 + 4);
-  }
-}
 
 // サムネイルカード
-function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete, rank }: {
+function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, onClick, onDelete, rank }: {
   rec: MemoRecord | undefined;
+  name: string;
   apparatus: Apparatus;
   eJudgeCount: number;
-  vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
   onDelete: () => void;
   rank?: number;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
-    }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
-
   const ds = rec?.digitalScores;
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
   const decimals = E_FINAL_DECIMALS;
-  const labelStr = (rec?.digitalAthleteName || '').trim();
+  const cardRef = useScrollToActive(isActive);
 
   return (
-    <div
+    <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
                   ${
         isActive
@@ -113,9 +47,8 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
       <button onClick={onClick} className="w-full active:scale-95 relative">
-        <canvas ref={canvasRef}
-          style={{ width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}` }}
-          className="rounded" />
+        <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="competition"
+          width={THUMB_W} height={THUMB_H} />
         {rank !== undefined && (
           <span
             className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-md text-xs font-bold leading-tight shadow
@@ -132,26 +65,26 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
       <div className="flex items-center gap-1 w-full px-1 mt-1">
         <button onClick={onClick}
           className={`text-sm font-bold truncate flex-1 text-left ${
-            labelStr
+            name
               ? (isActive ? 'text-accent' : 'text-gray-700 dark:text-gray-200')
               : 'text-gray-400'
           }`}>
-          {labelStr || '選手名未入力'}
+          {name || '選手名未入力'}
         </button>
         {hasMemoContent(rec) && (
           <span className="text-success text-[11px] font-bold shrink-0">済</span>
         )}
         <button onClick={onDelete}
-          className="text-danger text-[11px] font-bold px-2 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/20 shrink-0">
+          className="text-danger text-xs font-bold px-3 min-h-[44px] rounded hover:bg-red-50 dark:hover:bg-red-900/20 shrink-0">
           削除
         </button>
       </div>
       {/* 行2: スコア（デジタルスコアがある時のみ）*/}
       {ds && (
         <div className="flex items-center gap-2 w-full px-1 text-xs font-mono text-gray-600 dark:text-gray-400">
-          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.d, 1) || '-'}</span></span>
+          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.d) || '-'}</span></span>
           <span>E <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(eFinalVal, decimals) || '-'}</span></span>
-          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.nd ?? 0, 1)}</span></span>
+          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.nd ?? 0)}</span></span>
           {bonus > 0 && <span className="text-success font-bold">{formatBonus(bonus)}</span>}
           <span className="ml-auto text-primary dark:text-accent font-bold text-sm">{formatScore(finalVal, FINAL_SCORE_DECIMALS) || '-'}</span>
         </div>
@@ -165,12 +98,12 @@ export default function CompetitionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
+  const [missing, setMissing] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [rotations, setRotations] = useState<Rotation[]>([]);
-  const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
   const [deletedPage, setDeletedPage] = useState<PageRemoval | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [showAddRotation, setShowAddRotation] = useState(false);
@@ -197,15 +130,12 @@ export default function CompetitionPage() {
       rots.sort((a, b) => a.order - b.order);
       setRotations(rots);
       if (s) setSession(s);
+      setMissing(!s?.apparatus);
       const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
       const total = Math.max(1, maxPage);
       setTotalPages(total);
-      setCurrentPage(total);
-      // VT 種目なら跳馬画像をプリロード（サムネイル背景用）
-      if (s?.apparatus === 'VT') {
-        const img = await loadVaultImage();
-        if (!cancelled) setVaultImg(img);
-      }
+      // 最後に記入したページから再開する。まだ何も書いていなければ 1 人目
+      setCurrentPage(recs.findLast(hasMemoContent)?.pageNumber ?? 1);
       // セッション作成直後 (?new=1) はローテ追加モーダルを自動表示
       if (searchParams.get('new') === '1' && recs.length === 0) {
         setShowAddRotation(true);
@@ -302,6 +232,7 @@ export default function CompetitionPage() {
     });
   };
 
+  if (missing) return <MissingSession />;
   if (!session?.apparatus || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `comp:${sessionId}:${currentPage}`;
@@ -361,22 +292,25 @@ export default function CompetitionPage() {
     </div>
   );
 
+  const nextPage = currentPage < totalPages ? currentPage + 1 : null;
+  const nextName = nextPage && ((nameEdits[nextPage] ?? '').trim() || pageAthleteName(nextPage));
+
   const pageNav = (
     <>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={() => run(() => setShowRanking(true))}
-        title="ランキングを表示"
-        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        title="ランキングを表示" aria-label="順位"
+        className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
         <span>🏆</span>
-        <span>順位</span>
+        <span className="toolbar-label">順位</span>
       </button>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={goPrev} disabled={currentPage <= 1}
         className="px-3 py-1 rounded-lg text-base font-bold bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px] hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300">
         ◀
       </button>
-      <button onClick={openPageList}
+      <button onClick={openPageList} title="選手一覧を開く"
         className="text-xs text-gray-600 dark:text-gray-300 font-mono min-w-[44px] text-center
                    hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[28px]">
         {currentPage} / {totalPages}
@@ -386,14 +320,16 @@ export default function CompetitionPage() {
         ▶
       </button>
       <button onClick={openPageList}
-        className="px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
+        className="toolbar-duplicate px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>
-      <button onClick={addPage}
+      <button onClick={nextPage ? goNext : addPage}
+        title={nextPage ? '次の選手へ進む' : '選手を1人追加する'}
         className="px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold min-h-[40px]
+                   max-w-[11rem] truncate
                    border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600 whitespace-nowrap">
-        + 次の選手
+        {nextPage ? `次 ${nextName || '次の選手'}` : '+ 次の選手'}
       </button>
       <button onClick={openAddRotation}
         className="px-3 py-1.5 rounded-lg text-sm bg-accent text-white font-bold min-h-[40px] hover:bg-accent/90 whitespace-nowrap">
@@ -411,7 +347,6 @@ export default function CompetitionPage() {
           key={`${recordId}:${sheetRevision}`}
           ref={sheetRef}
           apparatus={session.apparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}
@@ -479,13 +414,13 @@ export default function CompetitionPage() {
                 {/* 並べ替えトグル */}
                 <div className="flex rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
                   <button onClick={() => setPageListSort('order')}
-                    className={`px-2.5 py-1 text-xs font-bold min-h-[32px] ${
+                    className={`px-2.5 py-1 text-xs font-bold min-h-[44px] ${
                       pageListSort === 'order' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                     }`}>
                     ローテ順
                   </button>
                   <button onClick={() => setPageListSort('rank')}
-                    className={`px-2.5 py-1 text-xs font-bold min-h-[32px] ${
+                    className={`px-2.5 py-1 text-xs font-bold min-h-[44px] ${
                       pageListSort === 'rank' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
                     }`}>
                     ランキング順
@@ -502,7 +437,7 @@ export default function CompetitionPage() {
                       { k: 'nd' as const, label: 'ND' },
                     ]).map(opt => (
                       <button key={opt.k} onClick={() => setRankKey(opt.k)}
-                        className={`px-2 py-1 rounded text-xs font-bold min-h-[32px] ${
+                        className={`px-3 py-1 rounded text-xs font-bold min-h-[44px] ${
                           rankKey === opt.k
                             ? 'bg-primary text-white'
                             : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
@@ -519,14 +454,14 @@ export default function CompetitionPage() {
                     value={pageListQuery}
                     onChange={e => setPageListQuery(e.target.value)}
                     placeholder="選手名で検索"
-                    className="w-44 pl-2.5 pr-7 py-1.5 min-h-[36px] rounded-lg text-sm
+                    className="w-48 pl-2.5 pr-11 py-1.5 min-h-[44px] rounded-lg text-sm
                                bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200
                                border border-gray-300 dark:border-gray-600
                                focus:outline-none focus:border-accent"
                   />
                   {pageListQuery && (
                     <button onClick={() => setPageListQuery('')}
-                      className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 rounded
+                      className="absolute right-0 top-1/2 -translate-y-1/2 w-11 h-11 rounded
                                  text-gray-400 hover:text-gray-600 text-sm leading-none"
                       aria-label="検索をクリア">
                       ×
@@ -534,17 +469,17 @@ export default function CompetitionPage() {
                   )}
                 </div>
                 <button onClick={addPage}
-                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
                              border border-gray-300 dark:border-gray-600 whitespace-nowrap">
-                  + 次の選手
+                  + 選手を追加
                 </button>
                 <button onClick={openAddRotation}
-                  className="px-3 py-1.5 min-h-[36px] rounded-lg bg-accent text-white font-bold text-sm whitespace-nowrap">
+                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm whitespace-nowrap">
                   + ローテ追加
                 </button>
                 {deletedPage && (
                   <button onClick={undoDeletePage}
-                    className="px-4 py-1.5 min-h-[36px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
+                    className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
                                dark:bg-amber-900/30 dark:text-amber-300">
                     削除を取り消し
                   </button>
@@ -590,9 +525,9 @@ export default function CompetitionPage() {
                       <ThumbCard
                         key={r.item.page}
                         rec={r.item.rec}
+                        name={pageAthleteName(r.item.page)}
                         apparatus={session.apparatus!}
                         eJudgeCount={session.eJudgeCount}
-                        vaultImg={vaultImg}
                         isActive={r.item.page === currentPage}
                         rank={r.rank}
                         onClick={() => jumpToPage(r.item.page)}
@@ -679,7 +614,7 @@ export default function CompetitionPage() {
                       {g.rotation && (
                         <button
                           onClick={() => run(() => setEditingRotation(g.rotation!))}
-                          className="ml-auto text-xs px-2 py-1 rounded-md
+                          className="ml-auto text-xs px-4 py-1 min-h-[44px] rounded-md
                                      border border-gray-300 dark:border-gray-600
                                      text-gray-600 dark:text-gray-300
                                      hover:border-accent hover:text-accent"
@@ -697,9 +632,9 @@ export default function CompetitionPage() {
                           <ThumbCard
                             key={page}
                             rec={rec}
+                            name={pageAthleteName(page)}
                             apparatus={session.apparatus!}
                             eJudgeCount={session.eJudgeCount}
-                            vaultImg={vaultImg}
                             isActive={page === currentPage}
                             onClick={() => jumpToPage(page)}
                             onDelete={() => deletePage(page)}

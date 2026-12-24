@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import type { DigitalScores, Apparatus } from '../types';
-import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, roundN, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import ScoreNumpad from './ScoreNumpad';
+import NDItemPanel from './NDItemPanel';
+import { getNDRules } from '../constants/deductions';
+import { loadJudgeSettings } from '../utils/settings';
 import type { LiveRank } from '../hooks/useSessionScores';
 
 interface Props {
@@ -21,6 +24,7 @@ interface Editing { kind: CellKind; index?: number; }
 // セルタップ → ScoreNumpad ポップアップ。E決定/決定点は自動計算（手動上書き可）。
 export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onChange }: Props) {
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [ndRevision, setNdRevision] = useState(0);
 
   // あん馬は加点 +0.1 を扱わない
   const bonusDisabled = apparatus === 'PH';
@@ -41,12 +45,21 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     bonus: bonusDisabled ? false : value.bonus,
   };
 
+  const eCount = eArr.filter(v => v !== undefined).length;
   const eAuto = calcEFinal(eArr);
   const eFinalDisplay = typeof normalized.eFinalManual === 'number' ? normalized.eFinalManual : eAuto;
   const finalAuto = calcFinal(normalized, apparatus);
   const finalDisplay = finalAuto;
 
   const cellKey = (c: Editing) => `${c.kind}:${c.index ?? ''}`;
+
+  // テンキーを開いたまま続けて入力する順番。E決定は E1..EN が無いときだけ直接入力する
+  const flow: Editing[] = [
+    ...eArr.map((_, index): Editing => ({ kind: 'e', index })),
+    { kind: 'd' },
+    ...(directEFinalInput ? [{ kind: 'eFinal' } as const] : []),
+    { kind: 'nd' },
+  ];
 
   // 入力範囲: Eスコアは 0〜10、それ以外は 0以上のみ
   const cellRange = (c: Editing): { min: number; max?: number } => {
@@ -78,7 +91,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
     const next: DigitalScores = { ...normalized, e: [...eArr] };
     if (c.kind === 'e' && c.index !== undefined) next.e[c.index] = v;
     else if (c.kind === 'd') next.d = v;
-    else if (c.kind === 'nd') next.nd = v;
+    else if (c.kind === 'nd') { next.nd = v; next.ndItems = undefined; }
     else if (c.kind === 'eFinal') next.eFinalManual = v;
     else if (c.kind === 'final') next.finalManual = v;
     else if (c.kind === 'bonus') {
@@ -94,10 +107,29 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
   };
 
   // テンキーから値が変わるたびに親state へ反映（自動保存）。OK は押さなくて良い。
-  const onLiveChange = (v: number | undefined) => {
+  // E と D は 0.1 刻みなので、小数第1位まで入ったら次の空欄へ進む。すべて埋まっていれば動かない。
+  const onLiveChange = (v: number | undefined, complete: boolean) => {
     if (!editing) return;
-    const next = applyValue(editing, v);
-    onChange(next);
+    onChange(applyValue(editing, v));
+    if (!complete || (editing.kind !== 'e' && editing.kind !== 'd') || !loadJudgeSettings().autoAdvanceScore) return;
+    const at = flow.findIndex(c => cellKey(c) === cellKey(editing));
+    const nextEmpty = flow.slice(at + 1).find(c => cellValue(c) === undefined);
+    if (nextEmpty) setEditing(nextEmpty);
+  };
+
+  // 選んだ項目の分だけ ND を増減する。先に手入力した分は残す
+  const ndRules = getNDRules(apparatus);
+  const ndSum = (items: Record<string, number>) =>
+    ndRules.flatMap(rule => rule.options).reduce((sum, o) => sum + o.value * (items[o.key] ?? 0), 0);
+  const changeNDItems = (items: Record<string, number>) => {
+    const total = Math.max(0, (normalized.nd ?? 0) + ndSum(items) - ndSum(normalized.ndItems ?? {}));
+    const empty = Object.keys(items).length === 0;
+    setNdRevision(v => v + 1);
+    onChange({
+      ...normalized,
+      nd: empty && total < 0.001 ? undefined : roundN(total, 3),
+      ndItems: empty ? undefined : items,
+    });
   };
 
   const toggleBonus = () => {
@@ -121,12 +153,15 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
         {((c.kind === 'final' && normalized.finalManual !== undefined) ||
           (c.kind === 'eFinal' && showEJudges && normalized.eFinalManual !== undefined)) &&
           <small className="ml-1 rounded border border-current px-1">手動</small>}
+        {/* 全員分そろう前の E決定は途中の平均なので、何人分かを添える */}
+        {c.kind === 'eFinal' && normalized.eFinalManual === undefined && eCount > 0 && eCount < eJudgeCount &&
+          <small className="ml-1 font-bold text-amber-700 dark:text-amber-300">{eCount}/{eJudgeCount}人</small>}
       </span>
       {content}
     </button>
   );
 
-  // E決定の表示桁数は入力人数・手動入力に関わらず常に小数第3位まで（計算も第3位で四捨五入）
+  // E決定の表示桁数は入力人数・手動入力に関わらず常に小数第3位まで（計算は第4位以下を切り捨て）
   const decimals = E_FINAL_DECIMALS;
 
   return (
@@ -232,7 +267,12 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
       {editing && (
         <ScoreNumpad
-          key={cellKey(editing)}
+          cellKey={cellKey(editing)}
+          revision={editing.kind === 'nd' ? ndRevision : 0}
+          cells={flow.some(c => cellKey(c) === cellKey(editing))
+            ? flow.map(c => ({ key: cellKey(c), label: cellLabel(c), value: formatNatural(cellValue(c), 3) }))
+            : []}
+          onSelectCell={key => setEditing(flow.find(c => cellKey(c) === key) ?? null)}
           initial={cellValue(editing)}
           allowTwoDigitInteger={editing.kind === 'final'}
           label={cellLabel(editing)}
@@ -240,6 +280,9 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
           max={cellRange(editing).max}
           onChange={onLiveChange}
           onClose={() => setEditing(null)}
+          aside={ndRules.length > 0 && editing.kind !== 'bonus' && editing.kind !== 'final'
+            ? <NDItemPanel rules={ndRules} items={normalized.ndItems ?? {}} onChange={changeNDItems} />
+            : undefined}
         />
       )}
     </>

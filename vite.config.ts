@@ -12,7 +12,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      // 切り替えの時機は src/utils/appUpdate.ts が決める（採点中は切り替えない）
+      registerType: 'prompt',
       includeAssets: ['favicon.svg', 'icon-192x192.png', 'icon-512x512.png', 'vault_image.jpeg'],
       manifest: {
         name: 'MAG Judge Memo',
@@ -45,6 +46,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // 初回起動のページもすぐ制御し、その回からオフライン動作と更新の検知を効かせる
+        clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         runtimeCaching: [
           {
@@ -61,7 +64,8 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'gstatic-fonts-cache',
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              // Noto Sans JP は文字の範囲ごとに 124 個のファイルに分かれている
+              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 365 },
               cacheableResponse: { statuses: [0, 200] },
             },
           },

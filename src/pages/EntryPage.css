@@ -197,6 +197,7 @@
 .memo-dialog legend { padding: 0; margin-bottom: 5px; }
 .memo-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .memo-options.memo-six { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.memo-options .memo-option-wide { grid-column: 1 / -1; }
 .memo-options button, .memo-dialog-actions button {
   min-height: 44px; border-radius: 6px; border: 1px solid var(--rule);
   font-size: 14px; font-weight: 600;

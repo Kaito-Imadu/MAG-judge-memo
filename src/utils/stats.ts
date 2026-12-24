@@ -17,14 +17,6 @@ export function stdSample(arr: number[]): number | undefined {
   return Math.sqrt(sq / (arr.length - 1));
 }
 
-// 母集団標準偏差（nで割る）。1サンプルでも 0 を返す。
-export function stdPopulation(arr: number[]): number | undefined {
-  if (arr.length === 0) return undefined;
-  const m = mean(arr)!;
-  const sq = arr.reduce((a, b) => a + (b - m) ** 2, 0);
-  return Math.sqrt(sq / arr.length);
-}
-
 // 偏差値 = 50 + 10 × (x − μ) / σ。σ=0 のときは 50。
 export function deviationScore(x: number, m: number, s: number): number {
   if (s === 0) return 50;

@@ -4,7 +4,8 @@ import type { DigitalScores, Apparatus } from '../types';
 // 入力済みの E 点の件数で判定する（設定人数ではない）
 // 1〜3件: 全員平均
 // 4〜6件: 高低カット平均（最高1・最低1を除外して残りを平均）
-// 件数に関わらず小数第3位までで四捨五入する（eFinalDecimals）
+// 件数に関わらず小数第4位以下は切り捨てて小数第3位までにする
+// （採点規則 2025-2028 第6.2条: 例 8.7 / 8.7 / 8.6 → 8.666。四捨五入の 8.667 にはならない）
 // それ以上は将来拡張用に7-10人=2/2カット相当の規則も入れておく
 export function calcEFinal(eScores: (number | undefined)[]): number | undefined {
   const valid = eScores.filter((v): v is number => typeof v === 'number');
@@ -21,16 +22,11 @@ export function calcEFinal(eScores: (number | undefined)[]): number | undefined 
     trimmed = sorted.slice(2, -2);
   }
   if (trimmed.length === 0) return undefined;
-  return roundN(avg(trimmed), eFinalDecimals(eScores));
+  return truncN(avg(trimmed), E_FINAL_DECIMALS);
 }
 
-// E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで。
-// 引数は互換のため残している（呼び出し側は件数を渡すが結果は変わらない）
+// E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで
 export const E_FINAL_DECIMALS = 3;
-export function eFinalDecimals(eScores?: (number | undefined)[]): number {
-  void eScores;
-  return E_FINAL_DECIMALS;
-}
 
 // あん馬は加点 を扱わない種目
 export function isBonusApplicable(apparatus?: Apparatus): boolean {
@@ -101,13 +97,6 @@ export function formatScore(v: number | undefined, digits = 3): string {
   return v.toFixed(digits);
 }
 
-// 小数部の桁数（最大 maxDigits）。浮動小数の誤差は maxDigits で丸めてから数える
-export function decimalPlaces(v: number, maxDigits = 3): number {
-  const s = String(Number(v.toFixed(maxDigits)));
-  const dot = s.indexOf('.');
-  return dot < 0 ? 0 : s.length - dot - 1;
-}
-
 // 表示用フォーマッタ（自然桁）: 最低1桁の小数を残し、最大 maxDigits まで表示。
 // 例) 8 → "8.0" / 8.5 → "8.5" / 8.55 → "8.55" / 8.5555 → "8.556"
 // 個人E スコアなど「ユーザが入力した有効数字をそのまま見たい」用途。
@@ -126,7 +115,13 @@ function avg(xs: number[]): number {
 
 // 四捨五入。浮動小数の誤差で 8.8725*1000 = 8872.4999… となり切り捨てられるのを防ぐため微小量を足す
 // （得点は 0〜20 程度なので 1e-6 の補正は結果に影響しない）
-function roundN(x: number, n: number): number {
+export function roundN(x: number, n: number): number {
   const f = Math.pow(10, n);
   return Math.round(x * f + 1e-6) / f;
+}
+
+// 切り捨て。9.0 が 8.9999999… になって 8.999 と表示されるのを防ぐため、同じ微小量を足してから切り捨てる
+function truncN(x: number, n: number): number {
+  const f = Math.pow(10, n);
+  return Math.floor(x * f + 1e-6) / f;
 }

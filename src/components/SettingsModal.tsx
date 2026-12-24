@@ -1,10 +1,35 @@
 import { useEffect, useState } from 'react';
 import { loadJudgeSettings, saveJudgeSettings } from '../utils/settings';
 import type { JudgeSettings } from '../utils/settings';
+import BackupSettings from './BackupSettings';
 import { chooseAppearance, readAppearance } from '../utils/appearance';
 
 interface Props {
   onClose: () => void;
+}
+
+function SettingSwitch({ label, description, checked, onChange }: {
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4">
+      <div>
+        <div className="text-sm font-bold text-gray-700 dark:text-gray-200">{label}</div>
+        <div className="text-xs text-gray-500 mt-1">{description}</div>
+      </div>
+      <button type="button" role="switch" aria-checked={checked} aria-label={label}
+        onClick={() => onChange(!checked)}
+        className="flex h-11 w-16 shrink-0 items-center"
+      >
+        <span className={`h-9 w-full rounded-full p-1 transition-colors ${checked ? 'bg-accent' : 'bg-gray-300 dark:bg-gray-600'}`}>
+          <span className={`block h-7 w-7 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-7' : 'translate-x-0'}`} />
+        </span>
+      </button>
+    </div>
+  );
 }
 
 export default function SettingsModal({ onClose }: Props) {
@@ -76,26 +101,15 @@ export default function SettingsModal({ onClose }: Props) {
             />
           </label>
 
-          <div className="flex items-center justify-between gap-4">
-            <div>
-              <div className="text-sm font-bold text-gray-700 dark:text-gray-200">横線を最初から入れる</div>
-              <div className="text-xs text-gray-500 mt-1">新しい採点用紙を開いた時に1本追加します。</div>
-            </div>
-            <button
-              onClick={() => update({ autoHorizontalLine: !settings.autoHorizontalLine })}
-              aria-label="横線を最初から入れる"
-              className={`w-16 h-9 rounded-full p-1 transition-colors shrink-0 ${
-                settings.autoHorizontalLine ? 'bg-accent' : 'bg-gray-300 dark:bg-gray-600'
-              }`}
-              aria-pressed={settings.autoHorizontalLine}
-            >
-              <span
-                className={`block w-7 h-7 rounded-full bg-white shadow transition-transform ${
-                  settings.autoHorizontalLine ? 'translate-x-7' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
+          <SettingSwitch label="点数を入れたら次の欄へ進む"
+            description="E と D を小数第1位まで入れると、テンキーを開いたまま次の空欄に移ります。"
+            checked={settings.autoAdvanceScore}
+            onChange={autoAdvanceScore => update({ autoAdvanceScore })} />
+
+          <SettingSwitch label="横線を最初から入れる"
+            description="新しい採点用紙を開いた時に1本追加します。"
+            checked={settings.autoHorizontalLine}
+            onChange={autoHorizontalLine => update({ autoHorizontalLine })} />
 
           <label className="block">
             <div className="flex items-center justify-between mb-2">
@@ -161,6 +175,8 @@ export default function SettingsModal({ onClose }: Props) {
               ))}
             </div>
           </div>
+
+          <BackupSettings />
         </div>
 
         <button
