@@ -101,6 +101,26 @@ html, body, #root {
 }
 .score-pad-cell[aria-current] { border-color: #2E86C1; background: #2E86C1; color: white; }
 :root[data-theme="dark"] .score-pad-cell:not([aria-current]) { border-color: #475569; }
+.nd-option {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0 .5rem;
+  justify-content: center;
+  border: 1px solid #cbd5e1;
+  border-radius: .5rem;
+  padding: .25rem .5rem;
+  font-size: .75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: start;
+  touch-action: manipulation;
+}
+.nd-option.flex-col { padding-inline: 0; white-space: nowrap; }
+.nd-option.justify-between { justify-content: space-between; }
+.nd-option[aria-pressed="true"] { border-color: #C0392B; background: #C0392B; color: white; }
+:root[data-theme="dark"] .nd-option:not([aria-pressed="true"]) { border-color: #475569; }
 .score-pad-key.score-pad-done { background: #2E86C1; color: white; }
 .score-pad-key.score-pad-done:active { background: #1B4F72; }
 :root[data-theme="dark"] .score-pad-key:not(.score-pad-done) { background: #374151; color: #f1f5f9; }

@@ -127,7 +127,7 @@ function avg(xs: number[]): number {
 
 // 四捨五入。浮動小数の誤差で 8.8725*1000 = 8872.4999… となり切り捨てられるのを防ぐため微小量を足す
 // （得点は 0〜20 程度なので 1e-6 の補正は結果に影響しない）
-function roundN(x: number, n: number): number {
+export function roundN(x: number, n: number): number {
   const f = Math.pow(10, n);
   return Math.round(x * f + 1e-6) / f;
 }

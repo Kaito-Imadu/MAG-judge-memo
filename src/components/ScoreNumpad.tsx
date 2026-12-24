@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 
 export interface NumpadCell {
   key: string;
@@ -10,6 +10,8 @@ export interface NumpadCell {
 interface Props {
   // 入力中の欄。変わると、開いたまま新しい欄の値に切り替わる
   cellKey: string;
+  // 入力中の欄の値をテンキー以外（ND の項目）から変えたときに増やす
+  revision: number;
   // テンキーを閉じずに行き来できる欄。空なら表示しない
   cells: NumpadCell[];
   onSelectCell: (key: string) => void;
@@ -23,6 +25,8 @@ interface Props {
   // 押すたびに値を通知（自動保存）。complete は小数第1位まで入った合図
   onChange: (value: number | undefined, complete: boolean) => void;
   onClose: () => void;
+  // テンキーの横に並べるもの（ND の項目）
+  aside?: ReactNode;
 }
 
 // 最下段は「0」（2マス）・「.」・「閉じる」
@@ -47,7 +51,7 @@ function initialText(initial: number | undefined): string {
 
 // 数字テンキー: タップごとに親へ値を反映（保存）。OKボタンは無く、閉じる / 背景タップ / Esc / Enter で終了。
 // 既存値がある状態で最初に数字を押すと、追記ではなく置き換えになる（8.5 → 「3」で 8.53 にしない）。
-export default function ScoreNumpad({ cellKey, cells, onSelectCell, initial, label, allowTwoDigitInteger = false, min = 0, max, onChange, onClose }: Props) {
+export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, initial, label, allowTwoDigitInteger = false, min = 0, max, onChange, onClose, aside }: Props) {
   const [text, setText] = useState(() => initialText(initial));
   // 既存値を表示したまま未編集か。true の間に数字・小数点を押すと置き換え
   const [pristine, setPristine] = useState(initial !== undefined);
@@ -55,9 +59,9 @@ export default function ScoreNumpad({ cellKey, cells, onSelectCell, initial, lab
   const twoDigit = allowTwoDigitInteger && max === undefined;
   const [error, setError] = useState('');
   // 欄が変わったら入力中の内容を入れ替える。開き直すと背景がちらつくため、ダイアログは使い続ける
-  const [shownCell, setShownCell] = useState(cellKey);
-  if (shownCell !== cellKey) {
-    setShownCell(cellKey);
+  const [shown, setShown] = useState({ cellKey, revision });
+  if (shown.cellKey !== cellKey || shown.revision !== revision) {
+    setShown({ cellKey, revision });
     setText(initialText(initial));
     setPristine(initial !== undefined);
     setError('');
@@ -152,42 +156,47 @@ export default function ScoreNumpad({ cellKey, cells, onSelectCell, initial, lab
         const rect = event.currentTarget.getBoundingClientRect();
         if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose();
       }}
-      className="score-pad m-auto w-96 max-w-[94vw] max-h-[94dvh] overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-2xl dark:bg-slate-800 dark:text-white"
+      className={`score-pad m-auto ${aside ? 'w-[41rem]' : 'w-96'} max-w-[94vw] max-h-[94dvh] overflow-y-auto rounded-2xl bg-white p-4 text-slate-900 shadow-2xl dark:bg-slate-800 dark:text-white`}
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <h2 id="numpad-label" className="font-bold">{label}</h2>
         <button onClick={onClose} aria-label="テンキーを閉じる" className="h-11 w-11 rounded-xl text-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-700">×</button>
       </div>
-      {cells.length > 0 && (
-        <div className="mb-3 flex gap-1" role="group" aria-label="入力する欄">
-          {cells.map(cell => (
-            <button key={cell.key} onClick={() => onSelectCell(cell.key)}
-              aria-current={cell.key === cellKey ? 'true' : undefined}
-              className="score-pad-cell">
-              <span className="text-[11px] font-bold leading-none">{cell.label}</span>
-              <span className="font-mono text-sm font-semibold leading-none tabular-nums">{cell.value || '―'}</span>
-            </button>
-          ))}
+      <div className="flex gap-4 max-sm:flex-col">
+        <div className="min-w-0 flex-1">
+          {cells.length > 0 && (
+            <div className="mb-3 flex gap-1" role="group" aria-label="入力する欄">
+              {cells.map(cell => (
+                <button key={cell.key} onClick={() => onSelectCell(cell.key)}
+                  aria-current={cell.key === cellKey ? 'true' : undefined}
+                  className="score-pad-cell">
+                  <span className="text-[11px] font-bold leading-none">{cell.label}</span>
+                  <span className="font-mono text-sm font-semibold leading-none tabular-nums">{cell.value || '―'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mb-3 flex min-h-16 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
+            <span className="text-xs text-slate-600 dark:text-slate-300">
+              {max !== undefined ? `${min}〜${max}` : ''}
+              {pristine && text !== '' && <span className="block">入力で置き換え</span>}
+              {twoDigit && !pristine && text === '1' && <span className="block">「.」で1点台 / 数字で10点台</span>}
+            </span>
+            <output aria-label="入力値" className={`font-mono text-3xl tabular-nums ${pristine ? 'text-slate-400 dark:text-slate-500' : ''}`}>{text || '―'}</output>
+          </div>
+          {error && <div role="alert" className="mb-2 text-xs text-danger">{error}</div>}
+          <div className="grid grid-cols-4 gap-2">
+            {keys.map(key => (
+              <button
+                key={key}
+                aria-label={key === '⌫' ? '1文字削除' : key === '.' ? '小数点' : undefined}
+                onClick={() => press(key)}
+                className={`score-pad-key ${key === '0' ? 'col-span-2' : ''} ${key === '.' ? 'text-2xl' : ''} ${key === '閉じる' ? 'score-pad-done' : ''}`}
+              >{key}</button>
+            ))}
+          </div>
         </div>
-      )}
-      <div className="mb-3 flex min-h-16 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
-        <span className="text-xs text-slate-600 dark:text-slate-300">
-          {max !== undefined ? `${min}〜${max}` : ''}
-          {pristine && text !== '' && <span className="block">入力で置き換え</span>}
-          {twoDigit && !pristine && text === '1' && <span className="block">「.」で1点台 / 数字で10点台</span>}
-        </span>
-        <output aria-label="入力値" className={`font-mono text-3xl tabular-nums ${pristine ? 'text-slate-400 dark:text-slate-500' : ''}`}>{text || '―'}</output>
-      </div>
-      {error && <div role="alert" className="mb-2 text-xs text-danger">{error}</div>}
-      <div className="grid grid-cols-4 gap-2">
-        {keys.map(key => (
-          <button
-            key={key}
-            aria-label={key === '⌫' ? '1文字削除' : key === '.' ? '小数点' : undefined}
-            onClick={() => press(key)}
-            className={`score-pad-key ${key === '0' ? 'col-span-2' : ''} ${key === '.' ? 'text-2xl' : ''} ${key === '閉じる' ? 'score-pad-done' : ''}`}
-          >{key}</button>
-        ))}
+        {aside && <div className="sm:w-64 sm:shrink-0">{aside}</div>}
       </div>
     </dialog>
   );
