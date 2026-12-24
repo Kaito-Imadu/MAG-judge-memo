@@ -16,6 +16,7 @@ import { buildSheetFilename, exportCurrentSheetBlob } from '../utils/exportSheet
 import { shareFiles } from '../utils/share';
 import { loadVaultView, nextVaultScale, saveVaultView } from '../utils/vaultView';
 import { useThemeColor } from '../hooks/useThemeColor';
+import { useWakeLock } from '../hooks/useWakeLock';
 
 interface Point { x: number; y: number }
 interface Stroke { points: Point[]; color: string; width: number }
@@ -369,6 +370,7 @@ export default function JudgeSheet({
   sessionName,
   rotationId,
 }: Props) {
+  useWakeLock();
   // ステータスバー背景をツールバー色に合わせる（iOS ホーム画面 Web App）
   useThemeColor('toolbar');
 
