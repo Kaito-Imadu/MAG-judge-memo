@@ -238,6 +238,8 @@ function logPtr(entry: Omit<PtrLogEntry, 't'>) {
 }
 // ポインター入力の最終時刻（自動復旧の判定用）
 const STALE_POINTER_MS = 1500;
+// ペンを離してからこの時間は、指のジェスチャ（undo・消しゴム）を受け付けない
+const PEN_GESTURE_GUARD_MS = 800;
 
 function Stopwatch() {
   const [elapsed, setElapsed] = useState(0);
@@ -823,6 +825,8 @@ export default function JudgeSheet({
 
     let lastPtrEventTime = 0;   // 最終 pointer event 時刻 (自動復旧の判定用)
     let moveLogCounter = 0;     // move ログ間引き用
+    let penDown = false;        // ペンが画面に触れているか
+    let lastPenTime = -Infinity; // 最後にペンが触れていた時刻
 
     const safeHasCapture = (id: number): boolean => {
       try { return activeCv.hasPointerCapture(id); } catch { return false; }
@@ -906,6 +910,7 @@ export default function JudgeSheet({
       const isTouch = e.pointerType === 'touch';
       if (isTouch && drawing.current) return; // 手のひらが横線のハンドルに触れても筆記を継続する
       if (!isTouch && drawing.current) resetStuckState();
+      if (e.pointerType === 'pen') { penDown = true; lastPenTime = now; }
       const p = getPos(e);
       logPtr({ ev: 'down', pt: e.pointerType, pid: e.pointerId, x: p.x, y: p.y, pr: e.pressure, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
 
@@ -963,6 +968,10 @@ export default function JudgeSheet({
 
     const onMove = (e: PointerEvent) => {
       lastPtrEventTime = performance.now();
+      if (e.pointerType === 'pen') {
+        penDown = e.buttons !== 0 || e.pressure > 0;
+        if (penDown) lastPenTime = lastPtrEventTime;
+      }
       // 異常検知: drawing 中なのに pointerId が違う move が来たら記録（高シグナル）
       if (drawing.current && activePointerId.current !== null && e.pointerId !== activePointerId.current) {
         logPtr({ ev: 'mismatch', pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current });
@@ -1039,6 +1048,7 @@ export default function JudgeSheet({
 
     const onUp = (e: PointerEvent) => {
       lastPtrEventTime = performance.now();
+      if (e.pointerType === 'pen') penDown = false;
       logPtr({ ev: e.type, pt: e.pointerType, pid: e.pointerId, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
       if (e.pointerId !== activePointerId.current) return;
 
@@ -1096,14 +1106,23 @@ export default function JudgeSheet({
     let lastTwoFingerTap = 0;
     const onTouchStart = (e: TouchEvent) => {
       e.preventDefault();
-      if (e.touches.length === 3) {
+      // 書いている手のひらや指の付け根を操作と取り違えないよう、ペンの使用中と直後は受け付けない
+      if (penDown || performance.now() - lastPenTime < PEN_GESTURE_GUARD_MS) {
+        lastTwoFingerTap = 0;
+        return;
+      }
+      // iPadOS では Apple Pencil 自身も touches に数えられる
+      const fingers = Array.from(e.touches).filter(t => (t as Touch & { touchType?: string }).touchType !== 'stylus').length;
+      if (fingers === 3) {
+        // 指を置く途中の2本目までが undo のタップとして数えられないようにする
+        lastTwoFingerTap = 0;
         if (drawing.current) resetStuckState();
         eraserMode.current = true;
         setTick(t => t + 1);
         return;
       }
-      if (e.touches.length === 2) {
-        const now = Date.now();
+      if (fingers === 2) {
+        const now = performance.now();
         if (now - lastTwoFingerTap < 500) {
           // ダブルタップ検出 → undo
           undoRef.current();
@@ -1118,6 +1137,7 @@ export default function JudgeSheet({
     // FIX: iPad PWA がバックグラウンド復帰したとき、描画中ステートが残ったまま戻ると
     // 以降の Apple Pencil 入力が無反応になる。復旧前に未確定ストロークを可能な限り保存する。
     const resetStuckState = () => {
+      penDown = false;
       if (draggingLineIdx.current !== null) {
         releaseCapture(activePointerId.current);
         draggingLineIdx.current = null;
