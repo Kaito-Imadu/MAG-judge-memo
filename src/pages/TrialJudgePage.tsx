@@ -9,7 +9,7 @@ import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SheetThumbnail from '../components/SheetThumbnail';
-import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
+import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
@@ -70,9 +70,9 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick
       </div>
       {ds && (
         <div className="flex items-center gap-2 w-full px-1 text-xs font-mono text-gray-600 dark:text-gray-400">
-          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.d, 1) || '-'}</span></span>
+          <span>D <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.d) || '-'}</span></span>
           <span>E <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(eFinalVal, decimals) || '-'}</span></span>
-          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatScore(ds.nd ?? 0, 1)}</span></span>
+          <span>ND <span className="font-bold text-gray-800 dark:text-gray-200">{formatNatural(ds.nd ?? 0)}</span></span>
           {bonus > 0 && <span className="text-success font-bold">{formatBonus(bonus)}</span>}
           <span className="ml-auto text-primary dark:text-accent font-bold text-sm">{formatScore(finalVal, FINAL_SCORE_DECIMALS) || '-'}</span>
         </div>

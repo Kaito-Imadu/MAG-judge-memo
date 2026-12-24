@@ -5,7 +5,7 @@ import { APPARATUS_LIST } from '../constants/apparatus';
 import { useSessionScores, rankBy, computeTeamScores } from '../hooks/useSessionScores';
 import type { ScoredEntry, TeamMetric } from '../hooks/useSessionScores';
 import type { TeamScoring } from '../db/database';
-import { formatScore, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from '../utils/scoreCalc';
+import { formatScore, formatNatural, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from '../utils/scoreCalc';
 import {
   exportAARanking,
   exportApparatusRanking,
@@ -260,9 +260,9 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
                 <span className="text-gray-800 dark:text-gray-200">{name}</span>
               )}
             </td>
-            <td className="px-3 py-2 text-sm font-mono text-right">{formatScore(e.d, 1)}</td>
+            <td className="px-3 py-2 text-sm font-mono text-right">{formatNatural(e.d)}</td>
             <td className="px-3 py-2 text-sm font-mono text-right">{formatScore(e.eFinal, decimals)}</td>
-            <td className="px-3 py-2 text-sm font-mono text-right">{formatScore(e.nd ?? 0, 1)}</td>
+            <td className="px-3 py-2 text-sm font-mono text-right">{formatNatural(e.nd ?? 0)}</td>
             <td className="px-3 py-2 text-sm font-mono text-right">{formatBonus(e.bonusValue)}</td>
             <td className={`px-3 py-2 text-sm font-mono text-right font-bold ${typeof e.final === 'number' ? 'text-primary dark:text-accent' : 'text-gray-300'}`}>
               {formatScore(e.final, FINAL_SCORE_DECIMALS) || '-'}
@@ -297,9 +297,9 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
                 {r.item.name}
               </button>
             </td>
-            <td className="px-3 py-2 text-sm font-mono text-right">{r.item.e ? formatScore(r.item.e.d, 1) : ''}</td>
+            <td className="px-3 py-2 text-sm font-mono text-right">{r.item.e ? formatNatural(r.item.e.d) : ''}</td>
             <td className="px-3 py-2 text-sm font-mono text-right">{r.item.e ? formatScore(r.item.e.eFinal, decimals) : ''}</td>
-            <td className="px-3 py-2 text-sm font-mono text-right">{r.item.e ? formatScore(r.item.e.nd ?? 0, 1) : ''}</td>
+            <td className="px-3 py-2 text-sm font-mono text-right">{r.item.e ? formatNatural(r.item.e.nd ?? 0) : ''}</td>
             <td className="px-3 py-2 text-sm font-mono text-right">{formatBonus(r.item.e?.bonusValue ?? 0)}</td>
             <td className={`px-3 py-2 text-sm font-mono text-right font-bold ${typeof r.item.e?.final === 'number' ? 'text-primary dark:text-accent' : 'text-gray-300'}`}>
               {formatScore(r.item.e?.final, FINAL_SCORE_DECIMALS) || '-'}

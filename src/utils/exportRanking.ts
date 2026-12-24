@@ -1,6 +1,6 @@
 import type { Apparatus } from '../types';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
-import { formatScore, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from './scoreCalc';
+import { formatScore, formatNatural, formatBonus, FINAL_SCORE_DECIMALS, E_FINAL_DECIMALS } from './scoreCalc';
 import { canvasToBlob, formatDate, sanitizeFilename, shareFiles } from './share';
 
 // ===== 共通定数 =====
@@ -227,7 +227,7 @@ function drawAACard(
     c.font = FONT_MONO(13);
     c.fillStyle = TEXT;
 
-    const dStr = e ? formatScore(e.d, 1) : '';
+    const dStr = e ? formatNatural(e.d) : '';
     c.textAlign = 'right';
     c.fillText(dStr, cx + AA_COLS[1].w - 12, rowY + 21);
     cx += AA_COLS[1].w;
@@ -236,7 +236,7 @@ function drawAACard(
     c.fillText(eStr, cx + AA_COLS[2].w - 12, rowY + 21);
     cx += AA_COLS[2].w;
 
-    const ndStr = e ? formatScore(e.nd ?? 0, 1) : '';
+    const ndStr = e ? formatNatural(e.nd ?? 0) : '';
     c.fillText(ndStr, cx + AA_COLS[3].w - 12, rowY + 21);
     cx += AA_COLS[3].w;
 
@@ -427,7 +427,7 @@ async function renderApparatusPage(opts: {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
         c.textAlign = 'right';
-        c.fillText(formatScore(item.d, 1), cx + col.w - 14, cellY);
+        c.fillText(formatNatural(item.d), cx + col.w - 14, cellY);
       } else if (col.key === 'eFinal') {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
@@ -437,7 +437,7 @@ async function renderApparatusPage(opts: {
         c.font = FONT_MONO(14);
         c.fillStyle = TEXT;
         c.textAlign = 'right';
-        c.fillText(formatScore(item.nd ?? 0, 1), cx + col.w - 14, cellY);
+        c.fillText(formatNatural(item.nd ?? 0), cx + col.w - 14, cellY);
       } else if (col.key === 'bonus') {
         c.font = FONT_MONO_BOLD(14);
         c.fillStyle = item.bonus ? SUCCESS : TEXT;

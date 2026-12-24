@@ -197,7 +197,7 @@ function drawScoreFooter(
   const lowerCells: ScoreCell[] = [
     {
       label: 'D',
-      value: formatScore(digitalScores?.d, 1),
+      value: formatNatural(digitalScores?.d),
       missing: typeof digitalScores?.d !== 'number',
     },
     {
@@ -207,7 +207,7 @@ function drawScoreFooter(
     },
     {
       label: 'ND',
-      value: formatScore(digitalScores?.nd ?? 0, 1),
+      value: formatNatural(digitalScores?.nd ?? 0),
     },
   ];
 
