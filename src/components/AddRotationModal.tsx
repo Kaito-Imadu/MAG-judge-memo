@@ -29,7 +29,7 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
 
   // textarea からトリム済みの選手名リストを導出
   const parsedNames = namesText
-    .split(/\r?\n/)
+    .split(/[\r\n\t]+/) // 表計算の行や列をそのまま貼り付けられるよう、タブでも区切る
     .map(s => s.trim())
     .filter(s => s.length > 0);
 
@@ -83,10 +83,10 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
   return (
     <div
       className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center overlay-inset"
-      onClick={onClose}
+      onClick={() => { if (!namesText.trim() && !teamName.trim()) onClose(); }}
     >
       <div
-        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden"
+        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-full flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
@@ -97,7 +97,7 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
           </button>
         </div>
 
-        <div className="px-5 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
+        <div className="px-5 py-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
           <div>
             <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-1">
               選手名（1行に1人 / 1〜{MAX_ATHLETES}人）

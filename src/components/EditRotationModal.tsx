@@ -118,7 +118,9 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
     return s;
   }, [rows]);
 
-  const clearError = () => { if (error) setError(null); };
+  // 編集の途中で背景に触れても、入力を捨てて閉じないようにする
+  const [edited, setEdited] = useState(false);
+  const clearError = () => { setEdited(true); if (error) setError(null); };
 
   const updateRowName = (rid: string, name: string) => {
     clearError();
@@ -338,10 +340,10 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
   return (
     <div
       className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center overlay-inset"
-      onClick={onClose}
+      onClick={() => { if (!edited) onClose(); }}
     >
       <div
-        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md flex flex-col overflow-hidden"
+        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-md max-h-full flex flex-col overflow-hidden"
         onClick={e => e.stopPropagation()}
       >
         <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
@@ -352,7 +354,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
           </button>
         </div>
 
-        <div className="px-5 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
+        <div className="px-5 py-4 space-y-4 flex-1 min-h-0 overflow-y-auto">
           <div>
             <label className="block text-xs font-bold text-gray-500 dark:text-gray-400 mb-2">
               選手（{rows.length} 名 / 最大 {MAX_ATHLETES} 名）

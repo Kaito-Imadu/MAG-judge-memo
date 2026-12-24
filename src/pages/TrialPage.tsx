@@ -62,7 +62,7 @@ export default function TrialPage() {
   const addBulkAthletes = async () => {
     if (!session || !bulkText.trim()) return;
     const names = [...new Set(bulkText
-      .split(/[\n,、。]/)
+      .split(/[\r\n\t,，、。]+/)
       .map(n => n.trim())
       .filter(n => n.length > 0 && !session.athletes.includes(n)))];
     if (names.length === 0) {
@@ -292,7 +292,7 @@ export default function TrialPage() {
           {/* 一括入力パネル */}
           {showBulk && (
             <div className="p-2 border-b border-gray-200 dark:border-gray-700 bg-accent/5">
-              <p className="text-xs text-gray-500 mb-1">改行・コンマで区切って入力</p>
+              <p className="text-xs text-gray-500 mb-1">改行・読点・コンマで区切って入力（表計算からの貼り付けも可）</p>
               <textarea
                 id="bulk-input"
                 value={bulkText}
