@@ -3,7 +3,7 @@ import type { MemoRecord, StrokeData } from '../db/database';
 import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_MAP } from '../constants/apparatus';
 import { hasMemoContent } from './memoContent';
-import { canvasToBlob, formatDate, sanitizeFilename } from './share';
+import { canvasToBlob, formatDate, releaseCanvas, safeCanvasScale, sanitizeFilename } from './share';
 import { renderSheetCanvas, loadVaultImage, SHEET_SCORE_FOOTER_H } from './renderSheet';
 
 // ---------- 6種目シート用定数 ----------
@@ -12,7 +12,6 @@ const HEADER_H = 80;
 
 // エクスポートセルサイズ
 const CELL_W = 500;
-const CELL_H = Math.round(CELL_W * (700 + SHEET_SCORE_FOOTER_H) / 1024); // iPad landscape + スコアバー
 
 // 出力PNGのピクセル倍率。レイアウト座標は据え置きで、Canvas実ピクセルだけ拡大する。
 // 元シートも同倍率で描画し、SNS共有時の細いペン線とスコア文字のボケを抑える。
@@ -126,19 +125,24 @@ export async function exportAthleteSheet(
   const scored = getScoredApparatus(recordMap);
   if (scored.length === 0) return null;
 
-  const layout = LAYOUTS[scored.length];
-  const { cols, rows } = layout;
+  const { cols, rows } = LAYOUTS[scored.length];
+  // 用紙の縦横比は端末と向きで変わる。いちばん縦長の用紙に合わせてセルの高さを決め、伸縮させずに収める
+  const cellH = Math.ceil(Math.max(...scored.map(a => {
+    const size = getCanvasSize(recordMap.get(a));
+    return CELL_W * (size.h + SHEET_SCORE_FOOTER_H) / size.w;
+  })));
   const exportW = CELL_W * cols + CELL_GAP * (cols - 1);
-  const exportH = HEADER_H + CELL_H * rows + CELL_GAP * (rows - 1);
+  const exportH = HEADER_H + cellH * rows + CELL_GAP * (rows - 1);
+  const outScale = safeCanvasScale(exportW, exportH, EXPORT_SCALE);
 
   // 跳馬画像を事前読み込み（VT が含まれる時のみ）
   const vaultImg = scored.includes('VT') ? await loadVaultImage() : null;
 
   const canvas = document.createElement('canvas');
-  canvas.width = exportW * EXPORT_SCALE;
-  canvas.height = exportH * EXPORT_SCALE;
+  canvas.width = Math.floor(exportW * outScale);
+  canvas.height = Math.floor(exportH * outScale);
   const c = canvas.getContext('2d')!;
-  c.scale(EXPORT_SCALE, EXPORT_SCALE);
+  c.scale(outScale, outScale);
 
   // 背景
   c.fillStyle = '#ffffff';
@@ -166,7 +170,7 @@ export async function exportAthleteSheet(
     const col = i % cols;
     const row = Math.floor(i / cols);
     const cellX = col * (CELL_W + CELL_GAP);
-    const cellY = HEADER_H + row * (CELL_H + CELL_GAP);
+    const cellY = HEADER_H + row * (cellH + CELL_GAP);
 
     const record = recordMap.get(apparatus);
     // 各種目それぞれのキャンバスサイズで描画（ストローク座標とテンプレートを一致させる）
@@ -188,16 +192,21 @@ export async function exportAthleteSheet(
       renderScale: EXPORT_SCALE,
     });
 
-    // 縮小してセルに配置
-    c.drawImage(sheet, cellX, cellY, CELL_W, CELL_H);
+    // 縦横比を保ってセルに配置
+    const fit = Math.min(CELL_W / sheet.width, cellH / sheet.height);
+    const drawW = sheet.width * fit;
+    c.drawImage(sheet, cellX + (CELL_W - drawW) / 2, cellY, drawW, sheet.height * fit);
+    releaseCanvas(sheet);
 
     // セル枠線
     c.strokeStyle = '#ddd';
     c.lineWidth = 1;
-    c.strokeRect(cellX, cellY, CELL_W, CELL_H);
+    c.strokeRect(cellX, cellY, CELL_W, cellH);
   }
 
-  return { blob: await canvasToBlob(canvas), scored };
+  const blob = await canvasToBlob(canvas);
+  releaseCanvas(canvas);
+  return { blob, scored };
 }
 
 // ---------- ファイル名生成 ----------
@@ -287,10 +296,11 @@ export async function exportCurrentSheetBlob(params: {
   const vaultImg = params.apparatus === 'VT' ? await loadVaultImage() : null;
 
   const canvas = document.createElement('canvas');
-  canvas.width = SINGLE_W * EXPORT_SCALE;
-  canvas.height = SINGLE_H * EXPORT_SCALE;
+  const outScale = safeCanvasScale(SINGLE_W, SINGLE_H, EXPORT_SCALE);
+  canvas.width = Math.floor(SINGLE_W * outScale);
+  canvas.height = Math.floor(SINGLE_H * outScale);
   const c = canvas.getContext('2d')!;
-  c.scale(EXPORT_SCALE, EXPORT_SCALE);
+  c.scale(outScale, outScale);
 
   c.fillStyle = '#ffffff';
   c.fillRect(0, 0, SINGLE_W, SINGLE_H);
@@ -324,6 +334,9 @@ export async function exportCurrentSheetBlob(params: {
 
   // 等倍スケーリングで描画（アスペクト比保持）
   c.drawImage(sheet, 0, HEADER, SINGLE_W, bodyH);
+  releaseCanvas(sheet);
 
-  return canvasToBlob(canvas);
+  const blob = await canvasToBlob(canvas);
+  releaseCanvas(canvas);
+  return blob;
 }

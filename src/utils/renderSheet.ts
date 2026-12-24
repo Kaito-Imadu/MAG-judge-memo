@@ -7,6 +7,7 @@ import type { Apparatus, DigitalScores } from '../types';
 import type { StrokeData } from '../db/database';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
+import { safeCanvasScale } from './share';
 import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, eFinalDecimals, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
 
 // JudgeSheet と同じ定数
@@ -232,11 +233,12 @@ function drawScoreFooter(
  * 返される Canvas は CSS ピクセルサイズ (w × (h + スコアバー高)) で描画済み。
  */
 export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
-  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName, renderScale = 1 } = opts;
+  const { w, h, apparatus, eJudgeCount, mode, athleteName, strokes, lines, vaultImg, digitalScores, digitalAthleteName } = opts;
   const outH = h + SHEET_SCORE_FOOTER_H;
+  const renderScale = safeCanvasScale(w, outH, opts.renderScale ?? 1);
   const canvas = document.createElement('canvas');
-  canvas.width = Math.ceil(w * renderScale);
-  canvas.height = Math.ceil(outH * renderScale);
+  canvas.width = Math.floor(w * renderScale);
+  canvas.height = Math.floor(outH * renderScale);
   const c = canvas.getContext('2d')!;
   c.scale(renderScale, renderScale);
 

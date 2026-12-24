@@ -30,6 +30,12 @@ export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   });
 }
 
+/** 使い終わった Canvas のメモリをすぐに手放す（何十人分も続けて作るとき、iPad の上限に届くのを防ぐ） */
+export function releaseCanvas(canvas: HTMLCanvasElement) {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 export async function downloadFiles(files: File[]): Promise<void> {
   for (const [i, file] of files.entries()) {
     // ブラウザの連続ダウンロード制限を避けるため短い間隔を入れる
