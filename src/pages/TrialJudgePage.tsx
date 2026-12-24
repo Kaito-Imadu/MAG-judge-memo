@@ -14,6 +14,7 @@ import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
+import { trialRecordId } from '../utils/trialAthletes';
 
 const THUMB_W = 420;
 const THUMB_H = 252;
@@ -123,7 +124,7 @@ export default function TrialJudgePage() {
     return <Navigate to={`/trial/${sessionId}`} replace />;
   }
 
-  const recordId = `trial:${sessionId}:${athleteName}:${currentApparatus}`;
+  const recordId = trialRecordId(sessionId, athleteName, currentApparatus);
 
   const handleApparatusChange = (a: Apparatus) => {
     navigate(`/trial/${sessionId}/judge/${encodeURIComponent(athleteName)}/${a}`, { replace: true });
