@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from '../db/database';
 import type { Rotation, Session, MemoRecord } from '../db/database';
+import { hasMemoContent } from '../utils/memoContent';
 
 interface Props {
   session: Session;
@@ -21,14 +22,6 @@ interface Row {
   sourceRecordId: string | null;     // 別ローテからの「移入」時に元のレコードID
   sourceLabel: string | null;        // 表示用ラベル（例: "B団体・3人目"）
   hasContent: boolean;               // 元レコードが採点済みデータを持っているか（削除確認用）
-}
-
-function recordHasUserContent(rec: MemoRecord | undefined): boolean {
-  if (!rec) return false;
-  if (rec.strokes.length > 0) return true;
-  if (rec.lines && rec.lines.length > 0) return true;
-  if (rec.digitalScores) return true;
-  return false;
 }
 
 // インポート候補（別ローテーションに属する1人ぶん）
@@ -78,7 +71,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
         return {
           ...r,
           name: untouched && savedName ? savedName : r.name,
-          hasContent: recordHasUserContent(rec),
+          hasContent: hasMemoContent(rec),
         };
       }));
     })();
@@ -108,7 +101,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
             recordId: rec.id,
             athleteName: rec.digitalAthleteName?.trim() || name,
             rotationLabel: `${baseLabel} #${idx + 1}`,
-            hasContent: recordHasUserContent(rec),
+            hasContent: hasMemoContent(rec),
           });
         });
       }
