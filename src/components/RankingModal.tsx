@@ -485,8 +485,8 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
               )}
             </>
           )}
-          {/* ソート列（AAタブ以外） */}
-          {!(mode === 'trial' && trialTab === 'aa') && (
+          {/* ソート列（AAタブと団体タブ以外） */}
+          {!(mode === 'trial' && trialTab === 'aa') && !(mode === 'competition' && compTab === 'team') && (
             <div className="flex items-center gap-1 ml-auto">
               <span className="text-xs text-gray-500">ソート:</span>
               {(['final', 'd', 'eFinal'] as SortKey[]).map(k => (
