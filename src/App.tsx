@@ -1,4 +1,4 @@
-import { HashRouter, Routes, Route } from 'react-router-dom';
+import { HashRouter, Navigate, Routes, Route } from 'react-router-dom';
 import EntryPage from './pages/EntryPage';
 import TrialPage from './pages/TrialPage';
 import TrialJudgePage from './pages/TrialJudgePage';
@@ -14,6 +14,7 @@ export default function App() {
         <Route path="/trial/:sessionId/judge/:athlete/:apparatus" element={<TrialJudgePage />} />
         <Route path="/competition/:sessionId" element={<CompetitionPage />} />
         <Route path="/individual/:sessionId" element={<IndividualPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </HashRouter>
   );

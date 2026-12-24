@@ -4,6 +4,7 @@ import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
+import MissingSession from '../components/MissingSession';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
@@ -72,6 +73,7 @@ export default function IndividualPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
+  const [missing, setMissing] = useState(false);
   const [apparatus, setApparatus] = useState<Apparatus>('FX');
   const [pageStateByApp, setPageStateByApp] = useState<Partial<Record<Apparatus, AppPageState>>>({});
   const [showPageList, setShowPageList] = useState(false);
@@ -104,6 +106,7 @@ export default function IndividualPage() {
       setPageRecords(recs);
       setPageStateByApp(initStateFromRecords(recs));
       if (s) setSession(s);
+      setMissing(!s);
     })();
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -151,6 +154,7 @@ export default function IndividualPage() {
     });
   };
 
+  if (missing) return <MissingSession />;
   if (!session || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `individual:${sessionId}:${apparatus}:${currentPage}`;

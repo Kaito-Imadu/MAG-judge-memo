@@ -1,11 +1,12 @@
 import { useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { MemoRecord } from '../db/database';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
@@ -85,7 +86,7 @@ export default function TrialJudgePage() {
     apparatus: string;
   }>();
   const navigate = useNavigate();
-  const session = useLiveQuery(() => sessionId ? db.sessions.get(sessionId) : undefined, [sessionId]);
+  const session = useLiveQuery(async () => (sessionId && await db.sessions.get(sessionId)) || null, [sessionId]);
   const [showListPanel, setShowListPanel] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
@@ -113,7 +114,12 @@ export default function TrialJudgePage() {
     return listRows.filter(r => r.item.name.toLowerCase().includes(q));
   }, [listRows, listQuery]);
 
+  if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId || !sessionId) return null;
+  // 一覧に無い選手や種目のまま採点すると、どこからも開けない記録ができてしまう
+  if (!APPARATUS_MAP[currentApparatus] || !session.athletes.includes(athleteName)) {
+    return <Navigate to={`/trial/${sessionId}`} replace />;
+  }
 
   const recordId = `trial:${sessionId}:${athleteName}:${currentApparatus}`;
 

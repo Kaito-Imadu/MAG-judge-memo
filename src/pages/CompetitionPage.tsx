@@ -6,6 +6,7 @@ import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import SheetThumbnail from '../components/SheetThumbnail';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import AddRotationModal from '../components/AddRotationModal';
 import EditRotationModal from '../components/EditRotationModal';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
@@ -95,6 +96,7 @@ export default function CompetitionPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const [session, setSession] = useState<Session | null>(null);
+  const [missing, setMissing] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [showPageList, setShowPageList] = useState(false);
@@ -126,6 +128,7 @@ export default function CompetitionPage() {
       rots.sort((a, b) => a.order - b.order);
       setRotations(rots);
       if (s) setSession(s);
+      setMissing(!s?.apparatus);
       const maxPage = recs.length > 0 ? Math.max(...recs.map(r => r.pageNumber)) : 0;
       const total = Math.max(1, maxPage);
       setTotalPages(total);
@@ -226,6 +229,7 @@ export default function CompetitionPage() {
     });
   };
 
+  if (missing) return <MissingSession />;
   if (!session?.apparatus || !sessionId || session.id !== sessionId) return null;
 
   const recordId = `comp:${sessionId}:${currentPage}`;

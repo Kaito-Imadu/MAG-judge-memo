@@ -13,6 +13,7 @@ import { shareFiles } from '../utils/share';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useThemeColor } from '../hooks/useThemeColor';
 import RankingModal from '../components/RankingModal';
+import MissingSession from '../components/MissingSession';
 import { formatScore, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { hasMemoContent } from '../utils/memoContent';
 
@@ -20,7 +21,7 @@ export default function TrialPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
   useThemeColor('brand');
   const navigate = useNavigate();
-  const session = useLiveQuery(() => sessionId ? db.sessions.get(sessionId) : undefined, [sessionId]);
+  const session = useLiveQuery(async () => (sessionId && await db.sessions.get(sessionId)) || null, [sessionId]);
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedAthlete = searchParams.get('athlete');
   const selectedAthlete = requestedAthlete && session?.athletes.includes(requestedAthlete)
@@ -219,6 +220,7 @@ export default function TrialPage() {
     setSessionNameDraft('');
   };
 
+  if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId) return null;
 
   const allCheckableSelected =
