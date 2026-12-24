@@ -31,6 +31,7 @@ node scripts/generate-icons.mjs  # PWAアイコン再生成
 ## アーキテクチャ
 - **サーバーレス**: バックエンド・外部APIは一切不要
 - **全データはIndexedDB**: セッション・採点メモ（ストロークデータ）・ローテーション すべてローカル保存
+- **バックアップ**: 設定から全セッションを JSON に書き出し・読み込み（`utils/backup.ts`）。MemoRecord などに項目を足したら、読み込み時の検査と日付の復元も確認する
 - **PWA**: vite-plugin-pwa (Workbox) で静的アセットを precache、Google Fonts を CacheFirst キャッシュ
 - **ルーティング**: HashRouter（GitHub Pages の SPA 制約に対応）
 - **セッションベース**: 試技会モード（選手×種目）・大会モード（種目固定×ローテーション×ページ制）・個別モード（種目×ページ）の3モード
@@ -52,23 +53,30 @@ src/
 ├── components/
 │   ├── JudgeSheet.tsx    # メイン採点コンポーネント（2層Canvas + ツールバー + ScoreInputBar）
 │   ├── ScoreInputBar.tsx # Canvas下部の薄型2段デジタルスコア入力バー
-│   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキーポップアップ
+│   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキー（開いたまま欄を移動できる）
+│   ├── NDItemPanel.tsx   # テンキー横の ND 項目（ゆか・つり輪・跳馬）
+│   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
 │   ├── AddRotationModal.tsx # 大会モードのローテ一括登録（選手名+団体トグル）
 │   ├── EditRotationModal.tsx # ローテ編集（追加・削除・並べ替え・移入・団体名）
-│   └── SettingsModal.tsx # 全体設定モーダル
+│   ├── SettingsModal.tsx # 全体設定モーダル
+│   ├── BackupSettings.tsx # 設定内のバックアップ欄
+│   ├── NoticeScreen.tsx  # 白い画面の代わりに出す案内（main.tsx のエラー時にも使う）
+│   └── MissingSession.tsx # セッションが見つからないとき
 ├── hooks/
 │   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
+│   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
+│   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
 │   └── useThemeColor.ts  # 画面ごとに theme-color meta（iOS ステータスバー色）を切替
 ├── db/
 │   └── database.ts       # Dexie DB定義 (sessions, memoRecords, rotations)
 ├── types/
 │   └── index.ts          # 全型定義 (DigitalScores 含む)
 ├── constants/
-│   ├── apparatus.ts      # 6種目定義 + ND種別マッピング
-│   └── deductions.ts     # E審判減点値 + ND定義
+│   ├── apparatus.ts      # 6種目定義
+│   └── deductions.ts     # 用紙の ND チェックリスト + ND の項目と値
 └── utils/
     ├── scoreCalc.ts      # E決定 / 決定点 の計算ロジック
     ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
@@ -79,6 +87,11 @@ src/
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
     ├── exportSheet.ts    # PNG画像エクスポート（6種目合成）+ Web Share API 共有
     ├── exportRanking.ts  # ランキングPNGエクスポート（AA / 種目別 / 団体）
+    ├── exportCsv.ts      # 得点の CSV 書き出し（1人1種目で1行）
+    ├── share.ts          # 書き出しの共通処理（共有シート・ファイル名・日付・Canvas の上限と解放）
+    ├── backup.ts         # 全記録の書き出し・読み込み、storage.persist
+    ├── trialAthletes.ts  # 試技会モードの recordId・選手名変更・並べ替え
+    ├── vaultView.ts      # 跳馬の背景画像の向き・大きさの既定値
     ├── exportStats.ts / charts.ts / stats.ts # 統計グラフの描画と集計
 ```
 
@@ -86,7 +99,7 @@ src/
 ```typescript
 sessions: 'id, date, mode'
 // Session: { id, name, date, mode('trial'|'competition'|'individual'),
-//            judgeMode('D'|'E'|'D/E'), eJudgeCount(1..6), apparatus?, athletes[],
+//            judgeMode('D'|'E'|'D/E'), eJudgeCount(0..6。0 は個別モードの「なし」で E決定を直接入力), apparatus?, athletes[],
 //            teamScoring?: TeamScoring }  // v5: 大会モード団体スコア設定
 // TeamScoring: { topN: number }            // 上位N合計 (1〜10)
 
@@ -94,7 +107,8 @@ memoRecords: 'id, sessionId, apparatus, [sessionId+apparatus], [sessionId+pageNu
 // MemoRecord: {
 //   id, sessionId, athleteName, apparatus, pageNumber,
 //   strokes: StrokeData[], lines?,
-//   canvasW?, canvasH?,
+//   canvasW?, canvasH?,               // 書いたときの用紙の大きさ（strokes はこの座標）
+//   vaultView?: { flip, scale },      // 跳馬のみ。背景画像の向きと大きさ
 //   digitalScores?: DigitalScores,    // v4 新規
 //   digitalAthleteName?: string,      // v4 新規（大会モード用）
 //   rotationId?: string,              // v5 新規（紐付くローテーション）
@@ -113,6 +127,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 
 // DigitalScores: {
 //   d?, e: (number|undefined)[], nd?,
+//   ndItems?: Record<string, number>,  // 選んだ ND 項目 → 回数。nd はその合計を含む。手入力で消える
 //   bonus: boolean,                    // 加点フラグ
 //   bonusValue?: number,               // 加点値（未指定なら +0.1）
 //   eFinalManual?, finalManual?,       // 自動計算の手動上書き
@@ -131,10 +146,10 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 ## 対応種目（全6種目）
 | 種目 | コード | 種目固有ND |
 |------|--------|-----------|
-| ゆか（Floor Exercise） | FX | ライン減点・タイム減点（70秒） |
-| あん馬（Pommel Horse） | PH | タイム減点 |
-| つり輪（Still Rings） | SR | なし |
-| 跳馬（Vault） | VT | なし（跳越番号制） |
+| ゆか（Floor Exercise） | FX | ライン減点・タイム減点（70秒）・構成 6 項目 |
+| あん馬（Pommel Horse） | PH | なし |
+| つり輪（Still Rings） | SR | 振動倒立技なし |
+| 跳馬（Vault） | VT | ライン減点・助走の超過とやり直し |
 | 平行棒（Parallel Bars） | PB | なし |
 | 鉄棒（Horizontal Bar） | HB | なし |
 
@@ -146,7 +161,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
   - 1〜3件: 全員平均
   - 4〜6件: 高低カット平均（最高1・最低1除外）
   - 件数にかかわらず小数第4位以下を切り捨て、第3位まで表示（`E_FINAL_DECIMALS`）。採点規則 2025-2028 第6.2条に合わせており、四捨五入ではない
-- ND = 種目固有のニュートラルディダクション
+- ND = 種目固有のニュートラルディダクション。項目と値は `constants/deductions.ts` の `ND_RULES`（採点規則 2025-2028 第10.3条・第12.3条・第13.3条、情報33号）
 - 加点 = ON/OFFトグル。既定は +0.1、⋯ から任意の値に変更可。あん馬には適用しない
 
 ## E審判の減点値
@@ -161,7 +176,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - **ローテーション**: 試合で回ってくる選手グループ（1〜10名）を1単位として登録。`Rotation` テーブル
 - **作成手段**:
   - `+ ローテ追加`: 改行区切りで複数名を一括入力 → N枚のメモページを自動生成
-  - `+ 次の選手`: 空ページを1枚追加（ローテ未登録扱い）
+  - `+ 次の選手`: 最後のページでだけ出て、空ページを1枚追加（ローテ未登録扱い）。途中のページでは「次 選手名」になり、次へ進む
 - **編集**: ページ一覧パネルのローテーション見出しから `編集` ボタンで `EditRotationModal` を開き、選手の追加・削除・並べ替え・任意位置への挿入・リネーム・団体名変更・他ローテからの選手「移入」が可能。移入を含む保存時は全ローテーションのページ番号と startPage を再構築。既存ページの採点メモは originalIdx / sourceRecordId ベースで引き継がれる
 - **団体登録**: ローテ追加モーダル内のトグルでON。団体名をセットすると、そのローテのメンバーが団体ランキング集計対象になる
 - **団体スコア計算**: セッション作成時に「採用人数 N (1〜10)」を指定。各団体の **上位N人の決定点合計** （メトリック切替で D / E決定 / 平均 にも対応）
@@ -175,7 +190,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 3. タッチターゲット 44px 以上（競技中の素早い操作）
 4. 配色は既定で白。設定「端末に合わせる」のときだけ `<html data-theme="dark">` でダーク（`dark:` は `@custom-variant` で data-theme に対応）。採点用紙は常に白地
 5. Apple Pencil のパームリジェクション対応（`pointerType` で pen/touch を分離）
-6. 数値入力は `ScoreNumpad`（`<dialog>` の専用テンキー）でセルタップ → ポップアップ。押すたびに値を反映し、「閉じる」/背景タップで終了。既存値がある欄は最初の入力で置き換え。「.」キーあり（決定点は 1 の後に「.」で1点台、数字で10点台）
+6. 数値入力は `ScoreNumpad`（`<dialog>` の専用テンキー）でセルタップ → ポップアップ。押すたびに値を反映し、「閉じる」/背景タップで終了。E と D は小数第1位まで入ると次の空欄へ自動で進む（設定でオフ可）。既存値がある欄は最初の入力で置き換え。「.」キーあり（決定点は 1 の後に「.」で1点台、数字で10点台）
 
 ## カラーテーマ（`src/index.css` @theme）
 - Primary: `#1B4F72`（ダークブルー）
@@ -190,9 +205,10 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - `getCoalescedEvents()` で Apple Pencil の高頻度入力（120-240Hz）を全取得
 - `requestAnimationFrame` で直線モード描画を最適化
 - `pointerType === 'pen'` で Apple Pencil 判別
-- `pressure` で筆圧による線太さ変更（1〜6px）
 - CSS: `touch-action: none; user-select: none;`（Canvas と親 div 両方に設定）
 - ペン色: 黒・赤・青（3色切替）、消しゴム・Undo/Redo・クリア
+- 座標: strokes / lines は「用紙」の座標（`paperRef`）。画面には `viewScale` を掛けて表示し、ポインター位置は逆算する。画面の大きさで用紙を作り直さない
+- 筆記中と、ペンを離して 0.8 秒までは、指のジェスチャー（undo・消しゴム）を受け付けない
 - 保存: StrokeData（座標配列）を IndexedDB に保存（書き終わりから0.5秒、書き続けている間も3秒ごと + 画面離脱・ページ移動・アプリ非表示時に即時保存。読み込み完了前は保存しない）
 
 ## PWA 設定
@@ -207,6 +223,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - TypeScript strict モード
 - 関数コンポーネント + Hooks のみ
 - 状態管理: ローカル state + Dexie `useLiveQuery`
+- 書き出しは必ず `utils/share.ts` を通す（共有のキャンセルでダウンロードしない、日付は端末の時刻）
 - CSS: Tailwind ユーティリティクラスが基本（カスタムCSSは index.css の共通クラスと EntryPage.css のみ）
 - 日本語UIテキストはハードコード可（i18n不要）
 - コミット規約: `feat:` / `fix:` / `refactor:` / `style:` / `docs:` / `chore:`

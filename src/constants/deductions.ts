@@ -17,7 +17,7 @@ const ND_CHECKLIST: NDDefinition[] = [
   { apparatus: 'VT', type: 'LINE', label: 'ライン減点' },
 ];
 
-// スコア入力で選べる ND の項目と値（採点規則 2025-2028 第10.3条・第13.3条、男子体操競技情報33号）
+// スコア入力で選べる ND の項目と値（採点規則 2025-2028 第10.3条・第12.3条・第13.3条、男子体操競技情報33号）
 export interface NDOption {
   key: string;
   label: string;
