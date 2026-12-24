@@ -9,6 +9,7 @@ import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
 import { applyAppUpdate, useAppUpdateReady } from '../utils/appUpdate';
+import { requestPersistence } from '../utils/backup';
 import './EntryPage.css';
 
 type Mode = Session['mode'];
@@ -31,6 +32,7 @@ function sessionDetails(session: Session) {
 }
 
 function rememberSession(id: string) {
+  void requestPersistence();
   try {
     localStorage.setItem(LAST_SESSION_KEY, id);
   } catch { /* Storage may be unavailable in private browsing. */ }

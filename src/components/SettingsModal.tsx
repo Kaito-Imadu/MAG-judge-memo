@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { loadJudgeSettings, saveJudgeSettings } from '../utils/settings';
 import type { JudgeSettings } from '../utils/settings';
+import BackupSettings from './BackupSettings';
 import { chooseAppearance, readAppearance } from '../utils/appearance';
 
 interface Props {
@@ -174,6 +175,8 @@ export default function SettingsModal({ onClose }: Props) {
               ))}
             </div>
           </div>
+
+          <BackupSettings />
         </div>
 
         <button
