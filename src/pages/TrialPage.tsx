@@ -6,11 +6,10 @@ import { APPARATUS_LIST } from '../constants/apparatus';
 import type { Apparatus } from '../types';
 import {
   exportAthleteSheet,
-  shareOrDownload,
   buildSheetFilename,
   generateBulkSheets,
-  shareOrDownloadMultiple,
 } from '../utils/exportSheet';
+import { shareFiles } from '../utils/share';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useThemeColor } from '../hooks/useThemeColor';
 import RankingModal from '../components/RankingModal';
@@ -159,13 +158,17 @@ export default function TrialPage() {
     }
     setExporting(true);
     try {
-      const result = await exportAthleteSheet(sessionId, selectedAthlete, session.name, session.eJudgeCount);
+      const result = await exportAthleteSheet(
+        sessionId, selectedAthlete, session.name, session.date, session.eJudgeCount,
+      );
       if (!result) {
         window.alert('採点済みの種目がありません。');
         return;
       }
-      const filename = buildSheetFilename(selectedAthlete, result.scored, session.name);
-      await shareOrDownload(result.blob, filename);
+      const filename = buildSheetFilename(selectedAthlete, result.scored, session.name, session.date);
+      await shareFiles([new File([result.blob], filename, { type: 'image/png' })], filename);
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setExporting(false);
     }
@@ -183,6 +186,7 @@ export default function TrialPage() {
         sessionId,
         targets,
         session.name,
+        session.date,
         session.eJudgeCount,
         (done, total, name) => setBulkProgress({ done, total, name }),
       );
@@ -190,7 +194,12 @@ export default function TrialPage() {
         window.alert('採点済みの種目がある選手がいませんでした。');
         return;
       }
-      await shareOrDownloadMultiple(result.items, session.name);
+      await shareFiles(
+        result.items.map(it => new File([it.blob], it.filename, { type: 'image/png' })),
+        `${session.name} 採点結果`,
+      );
+    } catch {
+      window.alert('画像を作成できませんでした。人数を減らして、もう一度お試しください。');
     } finally {
       setBulkExporting(false);
       setBulkProgress(null);

@@ -222,6 +222,8 @@ export default function RankingModal({ sessionId, sessionName, sessionDate, mode
       if (result.shared === 0) {
         alert('共有できる採点結果がありません。スコアを入力してから再度お試しください。');
       }
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setSharing(false);
     }

@@ -3,6 +3,7 @@ import type { MemoRecord, StrokeData } from '../db/database';
 import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_MAP } from '../constants/apparatus';
 import { hasMemoContent } from './memoContent';
+import { canvasToBlob, formatDate, sanitizeFilename } from './share';
 import { renderSheetCanvas, loadVaultImage, SHEET_SCORE_FOOTER_H } from './renderSheet';
 
 // ---------- 6種目シート用定数 ----------
@@ -118,6 +119,7 @@ export async function exportAthleteSheet(
   sessionId: string,
   athleteName: string,
   sessionName: string,
+  sessionDate: Date,
   eJudgeCount: number,
 ): Promise<{ blob: Blob; scored: Apparatus[] } | null> {
   const recordMap = await loadAthleteRecords(sessionId, athleteName);
@@ -150,7 +152,7 @@ export async function exportAthleteSheet(
   c.fillText(athleteName, 16, 28);
   c.font = '12px "Noto Sans JP", sans-serif';
   c.fillStyle = '#ffffffcc';
-  c.fillText(`${sessionName}  /  ${new Date().toLocaleDateString('ja-JP')}`, 16, 48);
+  c.fillText(`${sessionName}  /  ${formatDate(sessionDate)}`, 16, 48);
   c.font = '10px "Noto Sans JP", sans-serif';
   c.fillStyle = '#ffffff88';
   c.fillText('MAG Judge Memo', exportW - 110, HEADER_H - 10);
@@ -195,74 +197,7 @@ export async function exportAthleteSheet(
     c.strokeRect(cellX, cellY, CELL_W, CELL_H);
   }
 
-  const blob = await new Promise<Blob>((resolve) => {
-    canvas.toBlob((b) => resolve(b!), 'image/png');
-  });
-  return { blob, scored };
-}
-
-// ---------- 単一種目シートエクスポート ----------
-export async function exportSingleSheet(
-  sessionId: string,
-  athleteName: string,
-  apparatus: Apparatus,
-  sessionName: string,
-  eJudgeCount: number,
-): Promise<Blob> {
-  const recordId = `individual:${sessionId}:${athleteName}:${apparatus}`;
-  const record = await db.memoRecords.get(recordId);
-
-  const SINGLE_W = 1200;
-  const SINGLE_H = 900;
-  const HEADER = 60;
-
-  const vaultImg = apparatus === 'VT' ? await loadVaultImage() : null;
-  const src = getCanvasSize(record);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = SINGLE_W * EXPORT_SCALE;
-  canvas.height = SINGLE_H * EXPORT_SCALE;
-  const c = canvas.getContext('2d')!;
-  c.scale(EXPORT_SCALE, EXPORT_SCALE);
-
-  // 背景
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, SINGLE_W, SINGLE_H);
-
-  // ヘッダー
-  c.fillStyle = '#1B4F72';
-  c.fillRect(0, 0, SINGLE_W, HEADER);
-  c.fillStyle = '#ffffff';
-  c.font = 'bold 20px "Noto Sans JP", sans-serif';
-  c.fillText(athleteName, 16, 26);
-  c.font = '12px "Noto Sans JP", sans-serif';
-  c.fillStyle = '#ffffffcc';
-  c.fillText(`${sessionName}  /  ${new Date().toLocaleDateString('ja-JP')}`, 16, 46);
-  c.font = '10px "Noto Sans JP", sans-serif';
-  c.fillStyle = '#ffffff88';
-  c.fillText('MAG Judge Memo', SINGLE_W - 110, 46);
-
-  // JudgeSheet と同じロジックで描画
-  const sheet = renderSheetCanvas({
-    w: src.w,
-    h: src.h,
-    apparatus,
-    eJudgeCount,
-    mode: 'individual',
-    athleteName,
-    strokes: record?.strokes ?? [],
-    lines: record?.lines,
-    vaultImg,
-    digitalScores: record?.digitalScores,
-    digitalAthleteName: record?.digitalAthleteName,
-    renderScale: EXPORT_SCALE,
-  });
-
-  c.drawImage(sheet, 0, HEADER, SINGLE_W, SINGLE_H - HEADER);
-
-  return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob!), 'image/png');
-  });
+  return { blob: await canvasToBlob(canvas), scored };
 }
 
 // ---------- ファイル名生成 ----------
@@ -270,32 +205,11 @@ export function buildSheetFilename(
   athleteName: string,
   scored: Apparatus[],
   sessionName: string,
+  sessionDate: Date,
 ): string {
   // APPARATUS_MAP から順序保証された短縮コードを使用
   const codes = scored.map(a => APPARATUS_MAP[a].shortName).join('-');
-  const date = new Date().toISOString().slice(0, 10);
-  return `${athleteName}_${codes}_${sessionName}_${date}.png`;
-}
-
-// ---------- 共有 / ダウンロード ----------
-export async function shareOrDownload(blob: Blob, filename: string): Promise<void> {
-  const file = new File([blob], filename, { type: 'image/png' });
-
-  if (navigator.share && navigator.canShare?.({ files: [file] })) {
-    try {
-      await navigator.share({ files: [file], title: filename });
-      return;
-    } catch {
-      // ユーザーがキャンセルした場合など
-    }
-  }
-
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  return `${sanitizeFilename(`${athleteName}_${codes}_${sessionName}`)}_${formatDate(sessionDate)}.png`;
 }
 
 // ---------- 複数選手一括共有 ----------
@@ -319,6 +233,7 @@ export async function generateBulkSheets(
   sessionId: string,
   athleteNames: string[],
   sessionName: string,
+  sessionDate: Date,
   eJudgeCount: number,
   onProgress?: (done: number, total: number, name: string) => void,
 ): Promise<BulkExportResult> {
@@ -327,12 +242,12 @@ export async function generateBulkSheets(
   for (let i = 0; i < athleteNames.length; i++) {
     const name = athleteNames[i];
     onProgress?.(i + 1, athleteNames.length, name);
-    const result = await exportAthleteSheet(sessionId, name, sessionName, eJudgeCount);
+    const result = await exportAthleteSheet(sessionId, name, sessionName, sessionDate, eJudgeCount);
     if (!result) {
       skipped.push(name);
       continue;
     }
-    const filename = buildSheetFilename(name, result.scored, sessionName);
+    const filename = buildSheetFilename(name, result.scored, sessionName, sessionDate);
     items.push({
       athleteName: name,
       blob: result.blob,
@@ -350,6 +265,7 @@ export async function exportCurrentSheetBlob(params: {
   mode: 'trial' | 'competition' | 'individual';
   athleteName: string;
   sessionName: string;
+  sessionDate: Date;
   strokes: StrokeData[];
   lines?: { y: number; right: number }[];
   canvasW: number;
@@ -386,7 +302,7 @@ export async function exportCurrentSheetBlob(params: {
   c.fillText(params.athleteName || '—', 16, 26);
   c.font = '12px "Noto Sans JP", sans-serif';
   c.fillStyle = '#ffffffcc';
-  c.fillText(`${params.sessionName}  /  ${new Date().toLocaleDateString('ja-JP')}`, 16, 46);
+  c.fillText(`${params.sessionName}  /  ${formatDate(params.sessionDate)}`, 16, 46);
   c.font = '10px "Noto Sans JP", sans-serif';
   c.fillStyle = '#ffffff88';
   c.fillText('MAG Judge Memo', SINGLE_W - 110, 46);
@@ -409,45 +325,5 @@ export async function exportCurrentSheetBlob(params: {
   // 等倍スケーリングで描画（アスペクト比保持）
   c.drawImage(sheet, 0, HEADER, SINGLE_W, bodyH);
 
-  return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob!), 'image/png');
-  });
-}
-
-/**
- * 複数ファイルを Web Share API で一括共有。
- * 非対応環境では逐次ダウンロードにフォールバック。
- */
-export async function shareOrDownloadMultiple(
-  items: BulkExportItem[],
-  sessionName: string,
-): Promise<void> {
-  if (items.length === 0) return;
-
-  const files = items.map(
-    (it) => new File([it.blob], it.filename, { type: 'image/png' }),
-  );
-
-  // 複数ファイル対応の Web Share API（iPadOS 15+）
-  if (navigator.share && navigator.canShare?.({ files })) {
-    try {
-      await navigator.share({ files, title: `${sessionName} 採点結果` });
-      return;
-    } catch {
-      // ユーザーキャンセル等
-      return;
-    }
-  }
-
-  // フォールバック: 逐次ダウンロード
-  for (const it of items) {
-    const url = URL.createObjectURL(it.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = it.filename;
-    a.click();
-    URL.revokeObjectURL(url);
-    // ブラウザの連続ダウンロード制限回避のため短い間隔を入れる
-    await new Promise((r) => setTimeout(r, 200));
-  }
+  return canvasToBlob(canvas);
 }

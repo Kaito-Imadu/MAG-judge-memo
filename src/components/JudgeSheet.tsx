@@ -3,7 +3,7 @@ import type { ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { Apparatus, DigitalScores } from '../types';
-import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
+import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
 import { drawSmoothStroke } from '../utils/renderSheet';
@@ -11,7 +11,8 @@ import { loadJudgeSettings, updateJudgeSettings } from '../utils/settings';
 import ScoreInputBar from './ScoreInputBar';
 import { calcFinal, emptyScores, hasAnyScore } from '../utils/scoreCalc';
 import { useSessionScores, rankAmongFinals } from '../hooks/useSessionScores';
-import { exportCurrentSheetBlob, shareOrDownload } from '../utils/exportSheet';
+import { buildSheetFilename, exportCurrentSheetBlob } from '../utils/exportSheet';
+import { shareFiles } from '../utils/share';
 import { useThemeColor } from '../hooks/useThemeColor';
 
 interface Point { x: number; y: number }
@@ -1447,13 +1448,16 @@ export default function JudgeSheet({
     setShowMoreMenu(false);
     try {
       const { w, h } = measurePaper(strokes.current, horizontalLines.current);
-      const displayName = digitalAthleteNameRef.current || athleteName || '—';
+      const displayName = digitalAthleteNameRef.current?.trim() || athleteName;
+      const sessionDate = (await db.sessions.get(sessionId))?.date ?? new Date();
+      const title = sessionName || sessionId;
       const blob = await exportCurrentSheetBlob({
         apparatus,
         eJudgeCount,
         mode,
         athleteName: displayName,
-        sessionName: sessionName || sessionId,
+        sessionName: title,
+        sessionDate,
         strokes: strokes.current.map(s => ({ points: s.points, color: s.color, width: s.width })),
         lines: horizontalLines.current.length > 0 ? [...horizontalLines.current] : undefined,
         canvasW: w,
@@ -1461,10 +1465,10 @@ export default function JudgeSheet({
         digitalScores: hasAnyScore(digitalScoresRef.current) ? digitalScoresRef.current : undefined,
         digitalAthleteName: digitalAthleteNameRef.current,
       });
-      const apparatusShort = APPARATUS_MAP[apparatus].shortName;
-      const date = new Date().toISOString().slice(0, 10);
-      const filename = `${displayName}_${apparatusShort}_${sessionName || sessionId}_${date}.png`;
-      await shareOrDownload(blob, filename);
+      const filename = buildSheetFilename(displayName || `P${pageNumber}`, [apparatus], title, sessionDate);
+      await shareFiles([new File([blob], filename, { type: 'image/png' })], filename);
+    } catch {
+      window.alert('画像を作成できませんでした。もう一度お試しください。');
     } finally {
       setSharing(false);
     }
