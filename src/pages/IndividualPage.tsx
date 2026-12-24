@@ -178,26 +178,26 @@ export default function IndividualPage() {
     <>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={goPrev} disabled={currentPage <= 1}
-        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[28px]">
+        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[44px]">
         ◀
       </button>
-      <button onClick={openPageList}
+      <button onClick={openPageList} title="ページ一覧を開く"
         className="text-xs text-gray-600 dark:text-gray-300 font-mono min-w-[40px] text-center
-                   hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[28px]">
+                   hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[44px]">
         {currentPage} / {totalPages}
       </button>
       <button onClick={goNext} disabled={currentPage >= totalPages}
-        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[28px]">
+        className="px-1.5 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-500 disabled:opacity-30 min-h-[44px]">
         ▶
       </button>
       <button onClick={openPageList}
-        className="px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[28px]
+        className="toolbar-duplicate px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[44px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>
-      <button onClick={addPage}
-        className="px-2 py-0.5 rounded text-xs bg-accent text-white font-bold min-h-[28px]">
-        + 次のページ
+      <button onClick={addPage} title="次のページを追加" aria-label="次のページを追加"
+        className="px-2 py-0.5 rounded text-xs bg-accent text-white font-bold min-h-[44px]">
+        + <span className="toolbar-nav-label">次のページ</span>
       </button>
     </>
   );

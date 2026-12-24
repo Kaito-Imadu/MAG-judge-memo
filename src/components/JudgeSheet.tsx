@@ -221,10 +221,8 @@ function drawIncrementalSmooth(
 }
 
 // ---------- ツールバー用ポップオーバー ----------
-// FIX: ツールバーが `overflow-x-auto` を持つため、CSS 仕様により overflow-y も auto に
-// 強制され、ボタン直下に絶対配置したポップオーバーが視覚的にクリップされてしまう
-// （iPad で「３点リーダーが反応しない」「色選択ができない」の原因）。
-// createPortal で document.body に出し、fixed 配置でアンカーボタン直下に表示する。
+// 親の overflow や重なり順に左右されないよう、createPortal で document.body に出し、
+// fixed 配置でアンカーボタン直下に表示する。
 interface ToolbarPopoverProps {
   anchor: HTMLElement | null;
   open: boolean;
@@ -1624,7 +1622,7 @@ export default function JudgeSheet({
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap overflow-x-auto relative z-10"
+      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex flex-wrap items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1691,14 +1689,14 @@ export default function JudgeSheet({
           <>
             <div className="w-px h-6 bg-gray-300" />
             <button onClick={addHorizontalLine}
-              title="横線を追加"
-              className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+              title="横線を追加" aria-label="横線を追加"
+              className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                          bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <path d="M3 12h18" />
                 <path d="M12 5v4M12 15v4" />
               </svg>
-              横線
+              <span className="toolbar-label">横線</span>
             </button>
           </>
         )}
@@ -1734,19 +1732,19 @@ export default function JudgeSheet({
           </div>
         )}
         {onBack && (
-          <button onClick={handleBack}
+          <button onClick={handleBack} title="戻る" aria-label="戻る"
             className="ml-auto shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
                        bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
                        hover:bg-gray-200 dark:hover:bg-gray-600">
-            ← 戻る
+            ← <span className="toolbar-nav-label">戻る</span>
           </button>
         )}
         <button onClick={handleHome}
           className={`${onBack ? '' : 'ml-auto'} shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
                       bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
                       hover:bg-gray-200 dark:hover:bg-gray-600`}
-          title="ホーム">
-          ⌂ ホーム
+          title="ホーム" aria-label="ホーム">
+          ⌂ <span className="toolbar-nav-label">ホーム</span>
         </button>
       </div>
 

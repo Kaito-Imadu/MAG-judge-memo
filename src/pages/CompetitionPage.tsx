@@ -293,18 +293,18 @@ export default function CompetitionPage() {
     <>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={() => run(() => setShowRanking(true))}
-        title="ランキングを表示"
-        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        title="ランキングを表示" aria-label="順位"
+        className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
         <span>🏆</span>
-        <span>順位</span>
+        <span className="toolbar-label">順位</span>
       </button>
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={goPrev} disabled={currentPage <= 1}
         className="px-3 py-1 rounded-lg text-base font-bold bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 disabled:opacity-30 min-h-[44px] min-w-[44px] hover:bg-gray-200 dark:hover:bg-gray-600 active:bg-gray-300">
         ◀
       </button>
-      <button onClick={openPageList}
+      <button onClick={openPageList} title="選手一覧を開く"
         className="text-xs text-gray-600 dark:text-gray-300 font-mono min-w-[44px] text-center
                    hover:bg-gray-200 dark:hover:bg-gray-600 rounded px-1 py-0.5 min-h-[28px]">
         {currentPage} / {totalPages}
@@ -314,7 +314,7 @@ export default function CompetitionPage() {
         ▶
       </button>
       <button onClick={openPageList}
-        className="px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
+        className="toolbar-duplicate px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>

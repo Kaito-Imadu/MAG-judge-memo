@@ -95,6 +95,19 @@ html, body, #root {
   outline-offset: -3px;
 }
 
+/*
+ * ツールバーを横向きの iPad で 1 段に収める。それでも入らない縦向きは 2 段に折り返す。
+ * .toolbar-label: 狭いときに省く文字
+ * .toolbar-duplicate: 隣のページ番号と同じ働きのボタン。狭いときは出さない
+ */
+@media (max-width: 1279px) {
+  .sheet-toolbar .toolbar-label, .sheet-toolbar .toolbar-duplicate { display: none; }
+}
+@media (max-width: 1179px) {
+  .sheet-toolbar { gap: 3px; padding-inline: 4px; }
+  .sheet-toolbar .toolbar-nav-label, .sheet-toolbar > .w-px { display: none; }
+}
+
 @media (pointer: coarse) {
   .sheet-toolbar button { min-height: 44px; min-width: 44px; }
 }
