@@ -1,5 +1,5 @@
 import { db } from '../db/database';
-import type { MemoRecord, StrokeData } from '../db/database';
+import type { MemoRecord, StrokeData, VaultView } from '../db/database';
 import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_MAP } from '../constants/apparatus';
 import { hasMemoContent } from './memoContent';
@@ -189,6 +189,7 @@ export async function exportAthleteSheet(
       vaultImg: apparatus === 'VT' ? vaultImg : null,
       digitalScores: record?.digitalScores,
       digitalAthleteName: record?.digitalAthleteName,
+      vaultView: record?.vaultView,
       renderScale: EXPORT_SCALE,
     });
 
@@ -281,6 +282,7 @@ export async function exportCurrentSheetBlob(params: {
   canvasH: number;
   digitalScores?: DigitalScores;
   digitalAthleteName?: string;
+  vaultView?: VaultView;
 }): Promise<Blob> {
   // 元の Canvas サイズに合わせてアスペクト比を保つ（非等倍ストレッチによる
   // ストローク位置ズレを防ぐ）。出力幅は 1200 px を基準にして、シートの
@@ -329,6 +331,7 @@ export async function exportCurrentSheetBlob(params: {
     vaultImg,
     digitalScores: params.digitalScores,
     digitalAthleteName: params.digitalAthleteName,
+    vaultView: params.vaultView,
     renderScale: EXPORT_SCALE,
   });
 

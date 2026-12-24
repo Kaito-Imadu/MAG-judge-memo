@@ -6,6 +6,7 @@ import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
+import type { VaultView } from '../db/database';
 import { drawSmoothStroke } from '../utils/renderSheet';
 import { loadJudgeSettings, updateJudgeSettings } from '../utils/settings';
 import ScoreInputBar from './ScoreInputBar';
@@ -13,6 +14,7 @@ import { calcFinal, emptyScores, hasAnyScore } from '../utils/scoreCalc';
 import { useSessionScores, rankAmongFinals } from '../hooks/useSessionScores';
 import { buildSheetFilename, exportCurrentSheetBlob } from '../utils/exportSheet';
 import { shareFiles } from '../utils/share';
+import { loadVaultView, nextVaultScale, saveVaultView } from '../utils/vaultView';
 import { useThemeColor } from '../hooks/useThemeColor';
 
 interface Point { x: number; y: number }
@@ -113,10 +115,6 @@ function clearCanvas(c: CanvasRenderingContext2D) {
   c.restore();
 }
 
-// 跳馬画像設定の永続化キー
-const VT_IMG_FLIP_KEY = 'vt-image-flip';
-const VT_IMG_SCALE_KEY = 'vt-image-scale';
-const VT_SCALE_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5];
 // レイアウト定数
 const LABEL_H = 52;          // モード別ラベル領域の高さ
 const SCORE_ROW_H = 0;       // 旧: Canvas内スコア行の高さ。デジタル化により0（互換のため定数は残す）
@@ -467,11 +465,12 @@ export default function JudgeSheet({
 
   // 跳馬画像の状態
   const vaultImg = useRef<HTMLImageElement | null>(null);
-  const [vtFlip, setVtFlip] = useState(() => localStorage.getItem(VT_IMG_FLIP_KEY) === 'true');
-  const [vtScale, setVtScale] = useState(() => {
-    const saved = localStorage.getItem(VT_IMG_SCALE_KEY);
-    return saved ? parseFloat(saved) : 1.0;
-  });
+  const [vaultView, setVaultView] = useState(loadVaultView);
+  const vaultViewRef = useRef(vaultView);
+  const showVaultView = useCallback((view: VaultView) => {
+    vaultViewRef.current = view;
+    setVaultView(view);
+  }, []);
 
   // 跳馬画像の読み込み
   useEffect(() => {
@@ -548,6 +547,7 @@ export default function JudgeSheet({
       digitalScores: hasAnyScore(scoresToSave) ? scoresToSave : undefined,
       digitalAthleteName: saveDigitalAthleteName,
       rotationId: rotationIdRef.current,
+      vaultView: saveApparatus === 'VT' ? vaultViewRef.current : undefined,
       updatedAt: new Date(),
     }).then(() => {});
     lastWrite.current = write;
@@ -646,7 +646,7 @@ export default function JudgeSheet({
         (drawAreaW * 0.8) / img.width,
         (drawAreaH * 0.8) / img.height,
       );
-      const scale = fitScale * vtScale;
+      const scale = fitScale * vaultView.scale;
       const imgW = Math.ceil(img.width * scale);
       const imgH = Math.ceil(img.height * scale);
       const cx = drawAreaW / 2;
@@ -655,7 +655,7 @@ export default function JudgeSheet({
       c.save();
       c.globalAlpha = 0.25;
       c.translate(cx, cy);
-      if (vtFlip) c.scale(-1, 1);
+      if (vaultView.flip) c.scale(-1, 1);
       c.drawImage(img, -imgW / 2, -imgH / 2, imgW, imgH);
       c.restore();
     }
@@ -716,7 +716,7 @@ export default function JudgeSheet({
     }
 
     c.restore();
-  }, [getStaticCtx, hasND, hasCV, ndItems, mode, athleteName, apparatus, apparatusInfo, vtFlip, vtScale]);
+  }, [getStaticCtx, hasND, hasCV, ndItems, mode, athleteName, apparatus, apparatusInfo, vaultView]);
 
   // === Static Canvas 全再描画 ===
   const redrawStatic = useCallback(() => {
@@ -769,6 +769,7 @@ export default function JudgeSheet({
       strokes.current = saved
         ? saved.strokes.map(s => ({ points: s.points, color: s.color, width: s.width ?? settingsRef.current.penWidth }))
         : [];
+      if (apparatus === 'VT') showVaultView(saved?.vaultView ?? loadVaultView());
       paperRef.current = saved?.canvasW && saved.canvasH ? { w: saved.canvasW, h: saved.canvasH } : null;
       // デジタルスコアの読み込み（人数差を吸収）
       const loadedScores = saved?.digitalScores;
@@ -1464,6 +1465,7 @@ export default function JudgeSheet({
         canvasH: h,
         digitalScores: hasAnyScore(digitalScoresRef.current) ? digitalScoresRef.current : undefined,
         digitalAthleteName: digitalAthleteNameRef.current,
+        vaultView: vaultViewRef.current,
       });
       const filename = buildSheetFilename(displayName || `P${pageNumber}`, [apparatus], title, sessionDate);
       await shareFiles([new File([blob], filename, { type: 'image/png' })], filename);
@@ -1526,22 +1528,12 @@ export default function JudgeSheet({
     setTick(t => t + 1);
   };
 
-  // 跳馬画像: 左右反転
-  const toggleVtFlip = () => {
-    setVtFlip(prev => {
-      const next = !prev;
-      localStorage.setItem(VT_IMG_FLIP_KEY, String(next));
-      return next;
-    });
-  };
-  // 跳馬画像: サイズ変更（サイクル）
-  const cycleVtScale = () => {
-    setVtScale(prev => {
-      const idx = VT_SCALE_OPTIONS.indexOf(prev);
-      const next = VT_SCALE_OPTIONS[(idx + 1) % VT_SCALE_OPTIONS.length];
-      localStorage.setItem(VT_IMG_SCALE_KEY, String(next));
-      return next;
-    });
+  // 跳馬画像の向き・大きさ。手書きと重なりが変わるので、この用紙と一緒に保存する
+  const changeVaultView = (patch: Partial<VaultView>) => {
+    const next = { ...vaultViewRef.current, ...patch };
+    showVaultView(next);
+    saveVaultView(next);
+    saveRef.current();
   };
 
   // 採点画面を離れる前に IndexedDB の完了を待つ。失敗時はメモを画面に残す。
@@ -1818,9 +1810,9 @@ export default function JudgeSheet({
           )}
           {apparatus === 'VT' && (
             <>
-              <button onClick={() => { toggleVtFlip(); setShowMoreMenu(false); }}
+              <button onClick={() => { changeVaultView({ flip: !vaultView.flip }); setShowMoreMenu(false); }}
                 className={`flex items-center gap-2 px-3 py-2 text-sm text-left min-h-[40px] hover:bg-gray-100 dark:hover:bg-gray-700 ${
-                  vtFlip ? 'text-accent font-bold' : 'text-gray-700 dark:text-gray-200'
+                  vaultView.flip ? 'text-accent font-bold' : 'text-gray-700 dark:text-gray-200'
                 }`}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3" />
@@ -1829,14 +1821,14 @@ export default function JudgeSheet({
                 </svg>
                 跳馬画像を反転
               </button>
-              <button onClick={() => { cycleVtScale(); setShowMoreMenu(false); }}
+              <button onClick={() => { changeVaultView({ scale: nextVaultScale(vaultView.scale) }); setShowMoreMenu(false); }}
                 className="flex items-center gap-2 px-3 py-2 text-sm text-left text-gray-700 dark:text-gray-200 min-h-[40px] hover:bg-gray-100 dark:hover:bg-gray-700">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8" />
                   <path d="M21 21l-4.35-4.35" />
                   <path d="M11 8v6M8 11h6" />
                 </svg>
-                跳馬画像のサイズ ({Math.round(vtScale * 100)}%)
+                跳馬画像のサイズ ({Math.round(vaultView.scale * 100)}%)
               </button>
             </>
           )}

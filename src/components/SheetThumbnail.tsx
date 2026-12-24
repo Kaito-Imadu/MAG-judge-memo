@@ -54,6 +54,7 @@ export default function SheetThumbnail({ rec, apparatus, eJudgeCount, mode, athl
       vaultImg: apparatus === 'VT' ? vaultImg : null,
       digitalScores: rec?.digitalScores,
       digitalAthleteName: rec?.digitalAthleteName,
+      vaultView: rec?.vaultView,
       renderScale: fit * dpr,
     });
     const drawW = paperW * fit;

@@ -32,6 +32,9 @@ export interface Rotation {
   createdAt: Date;
 }
 
+// 跳馬の背景画像の見せ方
+export interface VaultView { flip: boolean; scale: number }
+
 export interface MemoRecord {
   id: string;
   sessionId: string;
@@ -45,6 +48,7 @@ export interface MemoRecord {
   digitalScores?: DigitalScores;       // デジタルスコア入力（v4 新規）
   digitalAthleteName?: string;         // 大会モード用デジタル選手名（v4 新規）
   rotationId?: string;                 // 紐付くローテーション（v5 新規）
+  vaultView?: VaultView;               // 跳馬のみ。書いたときの背景画像の向きと大きさ
   updatedAt: Date;
 }
 

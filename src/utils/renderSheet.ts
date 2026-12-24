@@ -4,10 +4,11 @@
  * 共有画像に2段スコアバーとして焼き込む。
  */
 import type { Apparatus, DigitalScores } from '../types';
-import type { StrokeData } from '../db/database';
+import type { StrokeData, VaultView } from '../db/database';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { safeCanvasScale } from './share';
+import { loadVaultView } from './vaultView';
 import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, eFinalDecimals, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
 
 // JudgeSheet と同じ定数
@@ -90,6 +91,7 @@ interface RenderOptions {
   vaultImg?: HTMLImageElement | null;
   digitalScores?: DigitalScores;
   digitalAthleteName?: string;
+  vaultView?: VaultView;   // 未保存の旧データは最後に選んだ見せ方で描く
   renderScale?: number;
 }
 
@@ -295,7 +297,8 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
     const drawAreaBottom = scoreRowTop;
     const drawAreaH = drawAreaBottom - drawAreaTop;
     const drawAreaW = mainW;
-    const fitScale = Math.min(
+    const view = opts.vaultView ?? loadVaultView();
+    const fitScale = view.scale * Math.min(
       (drawAreaW * 0.8) / vaultImg.width,
       (drawAreaH * 0.8) / vaultImg.height,
     );
@@ -307,6 +310,7 @@ export function renderSheetCanvas(opts: RenderOptions): HTMLCanvasElement {
     c.save();
     c.globalAlpha = 0.25;
     c.translate(cx, cy);
+    if (view.flip) c.scale(-1, 1);
     c.drawImage(vaultImg, -imgW / 2, -imgH / 2, imgW, imgH);
     c.restore();
   }

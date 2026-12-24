@@ -299,16 +299,13 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
             const newPage = entry.rot.startPage + i;
             const c = slot.content;
             await db.memoRecords.put({
+              ...c, // 採点メモの内容はそのまま引き継ぐ
               id: `comp:${sessionId}:${newPage}`,
               sessionId,
               athleteName: c?.athleteName ?? '',
               apparatus,
               pageNumber: newPage,
               strokes: c?.strokes ?? [],
-              lines: c?.lines,
-              canvasW: c?.canvasW,
-              canvasH: c?.canvasH,
-              digitalScores: c?.digitalScores,
               digitalAthleteName: slot.name,
               rotationId: entry.rot.id,
               updatedAt: new Date(),
