@@ -199,7 +199,6 @@ export default function TrialJudgePage() {
         <JudgeSheet
           ref={sheetRef}
           apparatus={currentApparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}

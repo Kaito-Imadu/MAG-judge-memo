@@ -216,7 +216,6 @@ export default function IndividualPage() {
           key={`${recordId}:${sheetRevision}`}
           ref={sheetRef}
           apparatus={apparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}

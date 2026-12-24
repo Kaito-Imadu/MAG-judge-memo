@@ -22,16 +22,11 @@ export function calcEFinal(eScores: (number | undefined)[]): number | undefined 
     trimmed = sorted.slice(2, -2);
   }
   if (trimmed.length === 0) return undefined;
-  return truncN(avg(trimmed), eFinalDecimals(eScores));
+  return truncN(avg(trimmed), E_FINAL_DECIMALS);
 }
 
-// E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで。
-// 引数は互換のため残している（呼び出し側は件数を渡すが結果は変わらない）
+// E決定の計算・表示桁数。入力件数に関わらず常に小数第3位まで
 export const E_FINAL_DECIMALS = 3;
-export function eFinalDecimals(eScores?: (number | undefined)[]): number {
-  void eScores;
-  return E_FINAL_DECIMALS;
-}
 
 // あん馬は加点 を扱わない種目
 export function isBonusApplicable(apparatus?: Apparatus): boolean {
@@ -100,13 +95,6 @@ export function hasAnyScore(s: DigitalScores | undefined): boolean {
 export function formatScore(v: number | undefined, digits = 3): string {
   if (typeof v !== 'number' || Number.isNaN(v)) return '';
   return v.toFixed(digits);
-}
-
-// 小数部の桁数（最大 maxDigits）。浮動小数の誤差は maxDigits で丸めてから数える
-export function decimalPlaces(v: number, maxDigits = 3): number {
-  const s = String(Number(v.toFixed(maxDigits)));
-  const dot = s.indexOf('.');
-  return dot < 0 ? 0 : s.length - dot - 1;
 }
 
 // 表示用フォーマッタ（自然桁）: 最低1桁の小数を残し、最大 maxDigits まで表示。

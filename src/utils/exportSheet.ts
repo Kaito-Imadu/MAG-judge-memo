@@ -1,7 +1,6 @@
 import { db } from '../db/database';
 import type { MemoRecord, StrokeData, VaultView } from '../db/database';
 import type { Apparatus, DigitalScores } from '../types';
-import { APPARATUS_MAP } from '../constants/apparatus';
 import { hasMemoContent } from './memoContent';
 import { canvasToBlob, formatDate, releaseCanvas, safeCanvasScale, sanitizeFilename } from './share';
 import { renderSheetCanvas, loadVaultImage, SHEET_SCORE_FOOTER_H } from './renderSheet';
@@ -218,7 +217,7 @@ export function buildSheetFilename(
   sessionDate: Date,
 ): string {
   // APPARATUS_MAP から順序保証された短縮コードを使用
-  const codes = scored.map(a => APPARATUS_MAP[a].shortName).join('-');
+  const codes = scored.join('-');
   return `${sanitizeFilename(`${athleteName}_${codes}_${sessionName}`)}_${formatDate(sessionDate)}.png`;
 }
 

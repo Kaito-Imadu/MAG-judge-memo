@@ -36,7 +36,6 @@ export interface JudgeSheetHandle { flush: () => Promise<void> }
 interface Props {
   ref?: Ref<JudgeSheetHandle>;
   apparatus: Apparatus;
-  judgeMode: 'D' | 'E' | 'D/E';
   eJudgeCount: number;
   recordId: string;
   sessionId: string;
@@ -118,7 +117,6 @@ function clearCanvas(c: CanvasRenderingContext2D) {
 
 // レイアウト定数
 const LABEL_H = 52;          // モード別ラベル領域の高さ
-const SCORE_ROW_H = 0;       // 旧: Canvas内スコア行の高さ。デジタル化により0（互換のため定数は残す）
 const CV_LABEL_H = 28;
 const ND_WIDTH_RATIO = 0.2;
 
@@ -359,7 +357,6 @@ function Stopwatch({ apparatus }: { apparatus: Apparatus }) {
 export default function JudgeSheet({
   ref,
   apparatus,
-  judgeMode,
   eJudgeCount,
   recordId,
   sessionId,
@@ -608,7 +605,6 @@ export default function JudgeSheet({
 
     const ndW = hasND ? Math.floor(w * ND_WIDTH_RATIO) : 0;
     const mainW = w - ndW;
-    const scoreRowTop = h;  // スコア行は別DOMに移行済みのためCanvas全域が描画エリア
 
     c.save();
 
@@ -645,7 +641,7 @@ export default function JudgeSheet({
     if (apparatus === 'VT' && vaultImg.current) {
       const img = vaultImg.current;
       const drawAreaTop = LABEL_H;
-      const drawAreaBottom = scoreRowTop;
+      const drawAreaBottom = h;
       const drawAreaH = drawAreaBottom - drawAreaTop;
       const drawAreaW = mainW;
       // 描画エリアに余裕を持って収まるようフィット（80%マージン）
@@ -672,7 +668,7 @@ export default function JudgeSheet({
       c.fillStyle = '#555';
       c.font = '12px "Noto Sans JP", sans-serif';
       const ndTotalH = ndItems.length * 28;
-      const ndStartY = scoreRowTop - ndTotalH - 8;
+      const ndStartY = h - ndTotalH - 8;
       ndItems.forEach((item, i) => {
         const y = ndStartY + i * 28;
         c.fillText(`□ ${item.label}`, mainW + 10, y);
@@ -684,7 +680,7 @@ export default function JudgeSheet({
 
     // --- CV ラベル ---
     if (hasCV) {
-      const cvTop = scoreRowTop - CV_LABEL_H;
+      const cvTop = h - CV_LABEL_H;
       c.strokeStyle = '#999';
       c.lineWidth = 1;
       c.beginPath();
@@ -1136,10 +1132,9 @@ export default function JudgeSheet({
         const p = getPos(e);
         const hl = horizontalLines.current[draggingLineIdx.current];
         const { w, h } = sizeRef.current;
-        const scoreRowTop = h - SCORE_ROW_H;
         if (draggingHandle.current === 'left') {
           // 左ハンドル: Y方向移動
-          hl.y = Math.max(LABEL_H + 10, Math.min(scoreRowTop - 10, p.y));
+          hl.y = Math.max(LABEL_H + 10, Math.min(h - 10, p.y));
         } else {
           // 右ハンドル: X方向の長さ変更
           hl.right = Math.max(HLINE_LEFT_MARGIN + 40, Math.min(w - 10, p.x));
@@ -1485,9 +1480,8 @@ export default function JudgeSheet({
 
   const createDefaultHorizontalLine = (): HLine => {
     const { w, h } = sizeRef.current;
-    const scoreRowTop = h - SCORE_ROW_H;
     const drawTop = LABEL_H;
-    const drawBottom = scoreRowTop;
+    const drawBottom = h;
     // 基準Y: 描画エリアの中央
     let newY = drawTop + (drawBottom - drawTop) / 2;
     // 既存線と重ならないようオフセット
@@ -1558,12 +1552,7 @@ export default function JudgeSheet({
 
   const handleApparatusChange = async (a: Apparatus) => {
     if (!await saveBeforeNavigation()) return;
-    if (onApparatusChange) {
-      onApparatusChange(a);
-    } else {
-      const path = judgeMode === 'E' ? `/judge/${a}/e?eCount=${eJudgeCount}` : `/judge/${a}/d`;
-      navigate(path, { replace: true });
-    }
+    onApparatusChange?.(a);
   };
 
   const handleBack = async () => {

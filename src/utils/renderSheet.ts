@@ -9,7 +9,7 @@ import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { safeCanvasScale } from './share';
 import { loadVaultView } from './vaultView';
-import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, eFinalDecimals, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
+import { calcFinal, getEFinal, formatScore, formatNatural, formatBonus, getBonusValue, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS, isBonusApplicable } from './scoreCalc';
 
 // JudgeSheet と同じ定数
 const LABEL_H = 52;
@@ -164,7 +164,6 @@ function drawScoreFooter(
 
   const eFinalVal = digitalScores ? getEFinal(digitalScores) : undefined;
   const finalVal = digitalScores ? calcFinal(digitalScores, apparatus) : undefined;
-  const decimals = eFinalDecimals(eArr);
   const bonusEnabled = isBonusApplicable(apparatus);
 
   c.save();
@@ -202,7 +201,7 @@ function drawScoreFooter(
     },
     {
       label: 'E決定',
-      value: formatScore(eFinalVal, decimals),
+      value: formatScore(eFinalVal, E_FINAL_DECIMALS),
       missing: typeof eFinalVal !== 'number',
     },
     {

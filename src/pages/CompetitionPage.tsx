@@ -347,7 +347,6 @@ export default function CompetitionPage() {
           key={`${recordId}:${sheetRevision}`}
           ref={sheetRef}
           apparatus={session.apparatus}
-          judgeMode={session.judgeMode}
           eJudgeCount={session.eJudgeCount}
           recordId={recordId}
           sessionId={sessionId}
