@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
-import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
+import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
@@ -18,80 +18,15 @@ interface AppPageState {
   totalPages: number;
 }
 
-function drawThumbnail(
-  canvas: HTMLCanvasElement,
-  rec: MemoRecord | undefined,
-  apparatus: Apparatus,
-  eJudgeCount: number,
-  vaultImg: HTMLImageElement | null,
-) {
-  const c = canvas.getContext('2d');
-  if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = THUMB_W * dpr;
-  canvas.height = THUMB_H * dpr;
-  c.scale(dpr, dpr);
-  c.clearRect(0, 0, THUMB_W, THUMB_H);
-
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  const srcW = rec?.canvasW ?? 1024;
-  const srcH = rec?.canvasH ?? 700;
-  const sheet = renderSheetCanvas({
-    w: srcW,
-    h: srcH,
-    apparatus,
-    eJudgeCount,
-    mode: 'individual',
-    athleteName: '',
-    strokes: rec?.strokes ?? [],
-    lines: rec?.lines,
-    vaultImg: apparatus === 'VT' ? vaultImg : null,
-    digitalScores: rec?.digitalScores,
-  });
-
-  const sheetW = sheet.width;
-  const sheetH = sheet.height;
-  const scale = Math.min(THUMB_W / sheetW, THUMB_H / sheetH);
-  const drawW = sheetW * scale;
-  const drawH = sheetH * scale;
-  const offX = (THUMB_W - drawW) / 2;
-  const offY = (THUMB_H - drawH) / 2;
-  c.drawImage(sheet, offX, offY, drawW, drawH);
-
-  c.strokeStyle = '#e0e0e0';
-  c.lineWidth = 1;
-  c.strokeRect(0, 0, THUMB_W, THUMB_H);
-
-  if (!hasMemoContent(rec)) {
-    c.fillStyle = '#ffffffcc';
-    c.fillRect(0, 0, THUMB_W, THUMB_H);
-    c.fillStyle = '#999';
-    c.font = '12px "Noto Sans JP", sans-serif';
-    c.textAlign = 'center';
-    c.fillText('未記入', THUMB_W / 2, THUMB_H / 2 + 4);
-  }
-}
-
-function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete }: {
+function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, onClick, onDelete }: {
   page: number;
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
-  vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
   onDelete: () => void;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
-    }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
-
   return (
     <div
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
@@ -101,9 +36,8 @@ function ThumbCard({ page, rec, apparatus, eJudgeCount, vaultImg, isActive, onCl
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
       <button onClick={onClick} className="w-full active:scale-95">
-        <canvas ref={canvasRef}
-          style={{ width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}`, maxWidth: THUMB_W }}
-          className="rounded" />
+        <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="individual"
+          width={THUMB_W} height={THUMB_H} />
       </button>
       <div className="flex items-center gap-1 w-full px-1">
         <button onClick={onClick} className={`text-xs font-bold ${isActive ? 'text-accent' : 'text-gray-500'}`}>
@@ -142,7 +76,6 @@ export default function IndividualPage() {
   const [pageStateByApp, setPageStateByApp] = useState<Partial<Record<Apparatus, AppPageState>>>({});
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
-  const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
   const [deletedPage, setDeletedPage] = useState<(PageRemoval & { apparatus: Apparatus }) | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
@@ -171,8 +104,6 @@ export default function IndividualPage() {
       setPageRecords(recs);
       setPageStateByApp(initStateFromRecords(recs));
       if (s) setSession(s);
-      const img = await loadVaultImage();
-      if (!cancelled) setVaultImg(img);
     })();
     return () => { cancelled = true; };
   }, [sessionId]);
@@ -336,7 +267,6 @@ export default function IndividualPage() {
                       rec={rec}
                       apparatus={apparatus}
                       eJudgeCount={session.eJudgeCount}
-                      vaultImg={vaultImg}
                       isActive={page === currentPage}
                       onClick={() => jumpToPage(page)}
                       onDelete={() => deletePage(page)}

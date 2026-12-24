@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/database';
 import type { Session, MemoRecord, Rotation } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
-import { renderSheetCanvas, loadVaultImage } from '../utils/renderSheet';
+import SheetThumbnail from '../components/SheetThumbnail';
 import RankingModal from '../components/RankingModal';
 import AddRotationModal from '../components/AddRotationModal';
 import EditRotationModal from '../components/EditRotationModal';
@@ -17,86 +17,17 @@ import { useSheetPageAction } from '../hooks/useSheetPageAction';
 // サムネイル描画用定数（内部解像度。表示は列幅にフィット）
 const THUMB_W = 420;
 const THUMB_H = 252;
-function drawThumbnail(
-  canvas: HTMLCanvasElement,
-  rec: MemoRecord | undefined,
-  apparatus: Apparatus,
-  eJudgeCount: number,
-  vaultImg: HTMLImageElement | null,
-) {
-  const c = canvas.getContext('2d');
-  if (!c) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = THUMB_W * dpr;
-  canvas.height = THUMB_H * dpr;
-  c.scale(dpr, dpr);
-  c.clearRect(0, 0, THUMB_W, THUMB_H);
-
-  // 背景
-  c.fillStyle = '#ffffff';
-  c.fillRect(0, 0, THUMB_W, THUMB_H);
-
-  // フルサイズで採点シートを描画してフィット縮小
-  const srcW = rec?.canvasW ?? 1024;
-  const srcH = rec?.canvasH ?? 700;
-  const sheet = renderSheetCanvas({
-    w: srcW,
-    h: srcH,
-    apparatus,
-    eJudgeCount,
-    mode: 'competition',
-    athleteName: '',
-    strokes: rec?.strokes ?? [],
-    lines: rec?.lines,
-    vaultImg: apparatus === 'VT' ? vaultImg : null,
-    digitalScores: rec?.digitalScores,
-    digitalAthleteName: rec?.digitalAthleteName,
-  });
-
-  const sheetW = sheet.width;
-  const sheetH = sheet.height;
-  const scale = Math.min(THUMB_W / sheetW, THUMB_H / sheetH);
-  const drawW = sheetW * scale;
-  const drawH = sheetH * scale;
-  const offX = (THUMB_W - drawW) / 2;
-  const offY = (THUMB_H - drawH) / 2;
-  c.drawImage(sheet, offX, offY, drawW, drawH);
-
-  // 枠線
-  c.strokeStyle = '#e0e0e0';
-  c.lineWidth = 1;
-  c.strokeRect(0, 0, THUMB_W, THUMB_H);
-
-  // 未記入の場合は半透明オーバーレイ + ラベル
-  if (!hasMemoContent(rec)) {
-    c.fillStyle = '#ffffffcc';
-    c.fillRect(0, 0, THUMB_W, THUMB_H);
-    c.fillStyle = '#999';
-    c.font = '12px "Noto Sans JP", sans-serif';
-    c.textAlign = 'center';
-    c.fillText('未記入', THUMB_W / 2, THUMB_H / 2 + 4);
-  }
-}
 
 // サムネイルカード
-function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, onDelete, rank }: {
+function ThumbCard({ rec, apparatus, eJudgeCount, isActive, onClick, onDelete, rank }: {
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
-  vaultImg: HTMLImageElement | null;
   isActive: boolean;
   onClick: () => void;
   onDelete: () => void;
   rank?: number;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (canvasRef.current) {
-      drawThumbnail(canvasRef.current, rec, apparatus, eJudgeCount, vaultImg);
-    }
-  }, [rec, apparatus, eJudgeCount, vaultImg]);
-
   const ds = rec?.digitalScores;
   const eFinalVal = ds ? getEFinal(ds) : undefined;
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
@@ -113,9 +44,8 @@ function ThumbCard({ rec, apparatus, eJudgeCount, vaultImg, isActive, onClick, o
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
       <button onClick={onClick} className="w-full active:scale-95 relative">
-        <canvas ref={canvasRef}
-          style={{ width: '100%', aspectRatio: `${THUMB_W} / ${THUMB_H}` }}
-          className="rounded" />
+        <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="competition"
+          width={THUMB_W} height={THUMB_H} />
         {rank !== undefined && (
           <span
             className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-md text-xs font-bold leading-tight shadow
@@ -170,7 +100,6 @@ export default function CompetitionPage() {
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [rotations, setRotations] = useState<Rotation[]>([]);
-  const [vaultImg, setVaultImg] = useState<HTMLImageElement | null>(null);
   const [deletedPage, setDeletedPage] = useState<PageRemoval | null>(null);
   const [showRanking, setShowRanking] = useState(false);
   const [showAddRotation, setShowAddRotation] = useState(false);
@@ -201,11 +130,6 @@ export default function CompetitionPage() {
       const total = Math.max(1, maxPage);
       setTotalPages(total);
       setCurrentPage(total);
-      // VT 種目なら跳馬画像をプリロード（サムネイル背景用）
-      if (s?.apparatus === 'VT') {
-        const img = await loadVaultImage();
-        if (!cancelled) setVaultImg(img);
-      }
       // セッション作成直後 (?new=1) はローテ追加モーダルを自動表示
       if (searchParams.get('new') === '1' && recs.length === 0) {
         setShowAddRotation(true);
@@ -592,7 +516,6 @@ export default function CompetitionPage() {
                         rec={r.item.rec}
                         apparatus={session.apparatus!}
                         eJudgeCount={session.eJudgeCount}
-                        vaultImg={vaultImg}
                         isActive={r.item.page === currentPage}
                         rank={r.rank}
                         onClick={() => jumpToPage(r.item.page)}
@@ -699,7 +622,6 @@ export default function CompetitionPage() {
                             rec={rec}
                             apparatus={session.apparatus!}
                             eJudgeCount={session.eJudgeCount}
-                            vaultImg={vaultImg}
                             isActive={page === currentPage}
                             onClick={() => jumpToPage(page)}
                             onDelete={() => deletePage(page)}
