@@ -11,6 +11,8 @@ import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetHistory } from '../hooks/useSheetHistory';
+import { useSheetRemoval } from '../hooks/useSheetRemoval';
+import RemovalNotice from '../components/RemovalNotice';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 
@@ -86,6 +88,7 @@ export default function IndividualPage() {
   const [deletedPage, setDeletedPage] = useState<(PageRemoval & { apparatus: Apparatus }) | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
+  const { removing, notice, remove, closeNotice } = useSheetRemoval();
 
   // 現在の種目のページ状態を取得（未設定なら {1, 1}）
   const getAppState = (a: Apparatus): AppPageState =>
@@ -148,16 +151,28 @@ export default function IndividualPage() {
   const deletePage = (page: number) => {
     if (sessionId && blockedByOtherPane(sessionId)) return;
     if (!sessionId || totalPages <= 1 || !window.confirm(`${apparatus} の #${page} を削除しますか？`)) return;
-    return run(async () => {
-      const { removal, records } = await removeMemoPage({ sessionId, apparatus }, page);
-      setPageRecords(records);
-      setDeletedPage({ ...removal, apparatus });
-      updateAppState(apparatus, {
-        totalPages: totalPages - 1,
-        currentPage: currentPage > page ? currentPage - 1 : Math.min(currentPage, totalPages - 1),
-      });
-      setSheetRevision(v => v + 1);
+    closeNotice();
+    return run(() => removePage(page));
+  };
+
+  const removePage = async (page: number) => {
+    const { removal, records } = await removeMemoPage({ sessionId: sessionId!, apparatus }, page);
+    // 最後の1枚を消したときは、白紙の1ページ目になる
+    const count = Math.max(1, totalPages - 1);
+    setPageRecords(records);
+    setDeletedPage({ ...removal, apparatus });
+    updateAppState(apparatus, {
+      totalPages: count,
+      currentPage: currentPage > page ? currentPage - 1 : Math.min(currentPage, count),
     });
+    setSheetRevision(v => v + 1);
+  };
+
+  const deleteSheet = () => {
+    if (!sessionId || blockedByOtherPane(sessionId)) return;
+    const label = `${apparatus} の ${currentPage}ページ目`;
+    if (!window.confirm(`${label}を削除しますか？`)) return;
+    return run(() => remove(`${label}を削除しました`, () => removePage(currentPage)));
   };
 
   const undoDeletePage = () => {
@@ -165,7 +180,13 @@ export default function IndividualPage() {
     return run(async () => {
       const { records } = await restoreMemoPage({ sessionId, apparatus }, deletedPage);
       setPageRecords(records);
-      updateAppState(apparatus, { totalPages: totalPages + 1, currentPage: deletedPage.page });
+      // 最後の1枚を消した後の白紙は、何も書いていなければ数えない
+      const lastPage = Math.max(deletedPage.page, ...records.filter(r => r.apparatus === apparatus).map(r => r.pageNumber));
+      updateAppState(apparatus, {
+        totalPages: totalPages === 1 ? lastPage : totalPages + 1,
+        currentPage: deletedPage.page,
+      });
+      closeNotice();
       setDeletedPage(null);
       setSheetRevision(v => v + 1);
     });
@@ -180,12 +201,14 @@ export default function IndividualPage() {
   const goNext = () => run(() => updateAppState(apparatus, { currentPage: Math.min(totalPages, currentPage + 1) }));
   const addPage = () => run(() => {
     setDeletedPage(null);
+    closeNotice();
     const newPage = totalPages + 1;
     updateAppState(apparatus, { currentPage: newPage, totalPages: newPage });
     setShowPageList(false);
   });
 
   const handleApparatusChange = (a: Apparatus) => {
+    closeNotice();
     setApparatus(a);
   };
 
@@ -223,7 +246,7 @@ export default function IndividualPage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className="h-full" inert={sheetCovered}>
+      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={sheetCovered}>
         <SheetGate recordId={recordId} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
             key={`${recordId}:${sheetRevision}`}
@@ -240,12 +263,15 @@ export default function IndividualPage() {
             toolbarExtra={pageNav}
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
+            onDelete={deleteSheet}
             onHome={() => navigate('/')}
             onApparatusChange={handleApparatusChange}
-            suppressSave={sheetCovered}
+            suppressSave={sheetCovered || removing}
           />
         </SheetGate>
       </div>
+      <RemovalNotice notice={sheetCovered || deletedPage?.apparatus !== apparatus ? null : notice}
+        onUndo={undoDeletePage} onClose={closeNotice} />
 
       {/* サムネイル付きページ一覧パネル */}
       {showPageList && (

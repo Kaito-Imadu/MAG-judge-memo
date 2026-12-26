@@ -57,6 +57,7 @@ src/
 │   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
+│   ├── RemovalNotice.tsx # 削除した直後の知らせ（取り消す）
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
@@ -69,6 +70,7 @@ src/
 ├── hooks/
 │   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
+│   ├── useSheetRemoval.ts # 採点画面からの削除（消える動きと、取り消しつきの知らせ）
 │   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
@@ -86,6 +88,7 @@ src/
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
+    ├── releaseNotes.ts   # 更新後の最初の起動で出す変更点（CHANGELOG.md を読む）
     ├── splitView.ts      # 2画面表示の状態、親子の連絡、もう一方の画面が開いているセッションの確認
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
@@ -158,7 +161,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 | 鉄棒（Horizontal Bar） | HB | なし |
 
 ## 採点構造
-決定点（Final Score）= Dスコア + E決定 − ND + 加点
+決定点（Final Score）= Dスコア + E決定 − ND + 加点（D が未入力なら 0 として計算。D スコアの無い 10 点満点の試合用。E決定が無ければ決定点も出さない）
 - Dスコア = 難度値(DV) + 組み合わせ加点(CV) + エレメントグループ(EG)
 - Eスコア = 10.000 − 減点合計
 - E決定（`src/utils/scoreCalc.ts`）= 入力済みのE点の件数に応じた集計（設定人数ではない）
@@ -183,7 +186,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
   - `+ 次の選手`: 最後のページでだけ出て、空ページを1枚追加（ローテ未登録扱い）。途中のページでは「次 選手名」になり、次へ進む
 - **編集**: ページ一覧パネルのローテーション見出しから `編集` ボタンで `EditRotationModal` を開き、選手の追加・削除・並べ替え・任意位置への挿入・リネーム・団体名変更・他ローテからの選手「移入」が可能。移入を含む保存時は全ローテーションのページ番号と startPage を再構築。既存ページの採点メモは originalIdx / sourceRecordId ベースで引き継がれる
 - **団体登録**: ローテ追加モーダル内のトグルでON。団体名をセットすると、そのローテのメンバーが団体ランキング集計対象になる
-- **団体スコア計算**: セッション作成時に「採用人数 N (1〜10)」を指定。各団体の **上位N人の決定点合計** （メトリック切替で D / E決定 / 平均 にも対応）
+- **団体スコア計算**: セッション作成時に「採用人数 N (1〜10)」か「団体なし」（`teamScoring` を持たない。団体の登録欄を出さない）を指定。各団体の **上位N人の決定点合計** （メトリック切替で D / E決定 / 平均 にも対応）
 - **同名団体**: 別ローテで同じ団体名（前後空白除く）を入れると、団体ランキングでは同一チームに合算される（メンバーを連結して上位N人を採用）
 - **人数不足**: メンバー数 < N の団体は参考表示（順位なし）
 - **rotationId 保持**: `JudgeSheet` の自動保存は `db.memoRecords.put()` で全フィールド上書きするため、`rotationId` を props で受け取り保存時に保持する必要がある。フォールバックとして `Rotation.startPage` 範囲でも紐付け解決する
@@ -240,4 +243,4 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - 日本語UIテキストはハードコード可（i18n不要）
 - コミット規約: `feat:` / `fix:` / `refactor:` / `style:` / `docs:` / `chore:`
 - **バージョン更新**: 変更をmergeするたびに `package.json` の `version` を更新すること。規模に応じてメジャー/マイナー/パッチを判断（新機能=マイナー、バグ修正=パッチ）
-- **更新履歴とタグ**: 版を上げたら `CHANGELOG.md` の先頭に、利用者から見た変更点を書く。main に入れたら、そのコミットに `v2.31.0` の形の注釈付きタグを付けて push する
+- **更新履歴とタグ**: 版を上げたら `CHANGELOG.md` の先頭に、利用者から見た変更点を `- ` の行で書く（更新後のホームにそのまま出る）。main に入れたら、そのコミットに `v2.31.0` の形の注釈付きタグを付けて push する

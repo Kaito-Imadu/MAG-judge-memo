@@ -54,12 +54,25 @@
   font-weight: 800;
 }
 .memo-brand h1 span { font-weight: 500; letter-spacing: -.06em; }
+.memo-update { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-height: 44px; margin: 8px 0 -18px; font-size: 13px; color: var(--mast-muted); }
+.memo-update strong { color: var(--mast-ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+.memo-update button { min-height: 44px; padding-inline: 4px; color: var(--mast-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.memo-update button:disabled { opacity: .5; }
+.memo-notes {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 16px 20px; margin-bottom: 25px; border: 1px solid #27AE60; border-left-width: 4px;
+  border-radius: 8px; background: var(--card);
+}
+.memo-notes h2 { font-size: 17px; font-weight: 750; }
+.memo-notes h3 { margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
+.memo-notes ul { margin: 6px 0 0; padding-left: 1.2em; list-style: disc; font-size: 13px; line-height: 1.7; }
+.memo-notes button { flex: none; min-height: 44px; padding-inline: 16px; border: 1px solid var(--rule); border-radius: 7px; font-size: 14px; font-weight: 700; }
 .memo-mast-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .memo-split i { width: 18px; height: 14px; border: 1.6px solid; border-radius: 3px; background: linear-gradient(currentColor, currentColor) center / 1.6px 100% no-repeat; }
 .memo-settings {
   display: flex; align-items: center; gap: 6px; z-index: 1;
   min-height: 44px; padding-inline: 14px; border: 1px solid rgb(255 255 255 / 22%);
-  border-radius: 7px; color: var(--mast-ink); background: rgb(255 255 255 / 10%); font-size: 13px; font-weight: 600;
+  border-radius: 7px; color: var(--mast-ink); background: rgb(255 255 255 / 10%); font-size: 13px; font-weight: 600; white-space: nowrap;
 }
 .memo-settings:hover { background: rgb(255 255 255 / 20%); }
 .memo-settings span { font: 19px/1 system-ui, sans-serif; }
@@ -240,6 +253,7 @@
   .memo-modes { gap: 7px; }
 }
 @media (max-width: 500px) {
+  .memo-brand h1 { font-size: 30px; }
   .memo-rings { display: none; }
   .memo-main { padding-top: 18px; }
   .memo-section, .memo-resume { margin-bottom: 22px; }

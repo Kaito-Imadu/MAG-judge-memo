@@ -15,6 +15,8 @@ import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useSheetHistory } from '../hooks/useSheetHistory';
+import { useSheetRemoval } from '../hooks/useSheetRemoval';
+import RemovalNotice from '../components/RemovalNotice';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 import { useScrollToActive } from '../hooks/useScrollToActive';
@@ -117,6 +119,7 @@ export default function CompetitionPage() {
   const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
+  const { removing, notice, remove, closeNotice } = useSheetRemoval();
   // ページ番号を振り直すと sheetRevision が変わり、履歴は最初からになる
   const history = useSheetHistory(session ? String(currentPage) : null, { resetKey: sheetRevision });
   const openVisited = (page: string) => run(() => setCurrentPage(Number(page)));
@@ -209,6 +212,7 @@ export default function CompetitionPage() {
     setCurrentPage(Math.min(firstPage, count));
     setSheetRevision(v => v + 1);
     setDeletedPage(null);
+    closeNotice();
     setShowAddRotation(false);
     setEditingRotation(null);
   });
@@ -221,21 +225,36 @@ export default function CompetitionPage() {
   const deletePage = (page: number) => {
     if (sessionId && blockedByOtherPane(sessionId)) return;
     if (!sessionId || totalPages <= 1 || !window.confirm('このページのメモも含めて削除しますか？')) return;
-    return run(async () => {
-      const result = await removeMemoPage({ sessionId }, page);
-      applyPages(result);
-      setDeletedPage(result.removal);
-      setTotalPages(totalPages - 1);
-      setCurrentPage(prev => prev > page ? prev - 1 : Math.min(prev, totalPages - 1));
-      setSheetRevision(v => v + 1);
-    });
+    closeNotice();
+    return run(() => removePage(page));
+  };
+
+  const removePage = async (page: number) => {
+    const result = await removeMemoPage({ sessionId: sessionId! }, page);
+    // 最後の1枚を消したときは、白紙の1ページ目になる
+    const count = Math.max(1, totalPages - 1);
+    applyPages(result);
+    setDeletedPage(result.removal);
+    setTotalPages(count);
+    setCurrentPage(prev => prev > page ? prev - 1 : Math.min(prev, count));
+    setSheetRevision(v => v + 1);
+  };
+
+  const deleteSheet = () => {
+    if (!sessionId || blockedByOtherPane(sessionId)) return;
+    const name = (nameEdits[currentPage] ?? '').trim() || pageAthleteName(currentPage);
+    const label = name ? `「${name}」の採点画面` : `${currentPage}ページ目の採点画面`;
+    if (!window.confirm(`${label}を削除しますか？`)) return;
+    return run(() => remove(`${label}を削除しました`, () => removePage(currentPage)));
   };
 
   const undoDeletePage = () => {
     if (!sessionId || !deletedPage || blockedByOtherPane(sessionId)) return;
     return run(async () => {
-      applyPages(await restoreMemoPage({ sessionId }, deletedPage));
-      setTotalPages(prev => prev + 1);
+      const records = applyPages(await restoreMemoPage({ sessionId }, deletedPage));
+      // 最後の1枚を消した後の白紙は、何も書いていなければ数えない
+      setTotalPages(prev => Math.max(deletedPage.page, records.at(-1)?.pageNumber ?? 1, prev === 1 ? 1 : prev + 1));
+      closeNotice();
       setCurrentPage(deletedPage.page);
       setDeletedPage(null);
       setSheetRevision(v => v + 1);
@@ -254,6 +273,7 @@ export default function CompetitionPage() {
     setTotalPages(newPage);
     setCurrentPage(newPage);
     setDeletedPage(null);
+    closeNotice();
     setShowPageList(false);
   });
 
@@ -272,6 +292,8 @@ export default function CompetitionPage() {
   const currentRecord = pageRecords.find(r => r.pageNumber === currentPage);
   const currentRotation = resolveRotation(currentRecord, currentPage);
   const currentTeamName = currentRotation?.teamName;
+  // 団体設定ができる前のセッションでも、団体が登録済みなら編集できるようにする
+  const teamsEnabled = !!session?.teamScoring || rotations.some(r => r.teamName);
 
   const digitalNameDraft = nameEdits[currentPage] ?? currentRecord?.digitalAthleteName ?? '';
 
@@ -352,7 +374,7 @@ export default function CompetitionPage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className="h-full" inert={sheetCovered}>
+      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={sheetCovered}>
         <SheetGate recordId={recordId} onEnter={syncPages} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
             key={`${recordId}:${sheetRevision}`}
@@ -369,14 +391,16 @@ export default function CompetitionPage() {
             toolbarExtra={pageNav}
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
+            onDelete={deleteSheet}
             onHome={() => navigate('/')}
             digitalAthleteName={digitalNameDraft}
             headerOverlay={headerOverlay}
-            suppressSave={sheetCovered}
+            suppressSave={sheetCovered || removing}
             rotationId={currentRotation?.id}
           />
         </SheetGate>
       </div>
+      <RemovalNotice notice={sheetCovered ? null : notice} onUndo={undoDeletePage} onClose={closeNotice} />
 
       {showRanking && (
         <RankingModal
@@ -396,6 +420,7 @@ export default function CompetitionPage() {
         <AddRotationModal
           session={session}
           startAfterPage={totalPages === 1 && pageRecords.length === 0 ? 0 : totalPages}
+          teamsEnabled={teamsEnabled}
           onClose={() => setShowAddRotation(false)}
           onCreated={showUpdatedRotation}
         />
@@ -405,6 +430,7 @@ export default function CompetitionPage() {
         <EditRotationModal
           session={session}
           rotation={editingRotation}
+          teamsEnabled={teamsEnabled}
           onClose={() => setEditingRotation(null)}
           onSaved={({ newStart }) => showUpdatedRotation(newStart)}
         />

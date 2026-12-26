@@ -7,6 +7,7 @@ interface Props {
   session: Session;
   // 既存ローテの末尾ページ番号（新ローテはここ+1から始まる）
   startAfterPage: number;
+  teamsEnabled: boolean; // 「団体なし」のセッションでは団体の登録欄を出さない
   onClose: () => void;
   // ローテ作成後、新ローテの先頭ページ番号を返す
   onCreated: (firstPage: number) => void;
@@ -15,7 +16,7 @@ interface Props {
 const MIN_ATHLETES = 1;
 const MAX_ATHLETES = 10;
 
-export default function AddRotationModal({ session, startAfterPage, onClose, onCreated }: Props) {
+export default function AddRotationModal({ session, startAfterPage, teamsEnabled, onClose, onCreated }: Props) {
   const [namesText, setNamesTextRaw] = useState('');
   const [isTeam, setIsTeamRaw] = useState(false);
   const [teamName, setTeamNameRaw] = useState('');
@@ -124,7 +125,7 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
             </div>
           </div>
 
-          <div className="p-3 rounded-xl border-2 border-accent/40 bg-accent/5">
+          {teamsEnabled && <div className="p-3 rounded-xl border-2 border-accent/40 bg-accent/5">
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
@@ -151,7 +152,7 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
           {session.teamScoring && (
             <div className="text-xs text-gray-500 dark:text-gray-400 px-1">

@@ -8,7 +8,8 @@ import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
-import { applyAppUpdate, useAppUpdateReady } from '../utils/appUpdate';
+import { applyAppUpdate, checkForUpdate, useAppUpdateReady, useUpdateCheck, type UpdateStatus } from '../utils/appUpdate';
+import { markVersionSeen, unseenNotes } from '../utils/releaseNotes';
 import { requestPersistence } from '../utils/backup';
 import { blockedByOtherPane, closePane, isPane, reportPaneHome, setSplitOpen } from '../utils/splitView';
 import './EntryPage.css';
@@ -24,6 +25,15 @@ const MODES: { mode: Mode; label: string; description: string }[] = [
 const MODE_NAMES = { trial: '試技会', competition: '大会', individual: '個別' };
 const UPDATE_DELAY_MS = 1000;
 const LAST_SESSION_KEY = 'mag.last-opened-session';
+
+const UPDATE_TEXT: Record<UpdateStatus, string> = {
+  unknown: '',
+  checking: '更新を確認しています…',
+  latest: '最新の版です',
+  updating: '新しい版に切り替えます…',
+  offline: 'オフラインのため更新を確認できません',
+  failed: '更新を確認できませんでした',
+};
 
 function sessionDetails(session: Session) {
   const apparatus = session.apparatus ? APPARATUS_MAP[session.apparatus] : undefined;
@@ -53,7 +63,7 @@ export default function EntryPage() {
   const [judgeMode, setJudgeMode] = useState<Session['judgeMode']>('E');
   const [eJudgeCount, setEJudgeCount] = useState(4);
   const [selectedApparatus, setSelectedApparatus] = useState<Apparatus>('FX');
-  const [teamTopN, setTeamTopN] = useState(3);
+  const [teamTopN, setTeamTopN] = useState(3); // 0 は団体なし
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [filter, setFilter] = useState<Mode | 'all'>('all');
@@ -70,6 +80,7 @@ export default function EntryPage() {
 
   // 新しい版は、入力途中のものが無いホーム画面でだけ自動で切り替える
   const updateReady = useAppUpdateReady();
+  const updateCheck = useUpdateCheck();
   const idle = !showModal && !showSettings && !editingId && !search && !creating;
   useEffect(() => {
     if (!updateReady || !idle) return;
@@ -103,7 +114,7 @@ export default function EntryPage() {
         eJudgeCount,
         apparatus: showModal === 'competition' ? selectedApparatus : undefined,
         athletes: [],
-        teamScoring: showModal === 'competition' ? { topN: teamTopN } : undefined,
+        teamScoring: showModal === 'competition' && teamTopN > 0 ? { topN: teamTopN } : undefined,
       };
       await db.sessions.add(session);
       rememberSession(session.id);
@@ -147,6 +158,16 @@ export default function EntryPage() {
     setEditingId(current => current === editingId ? null : current);
   };
 
+  // 更新されて最初の起動なら、何が変わったかを閉じるまで出す
+  const [notesClosed, setNotesClosed] = useState(false);
+  const notes = sessions && !isPane && !notesClosed ? unseenNotes(sessions.length > 0) : null;
+  const firstRun = !isPane && sessions?.length === 0 && !notes;
+  useEffect(() => { if (firstRun) markVersionSeen(); }, [firstRun]);
+  const closeNotes = () => {
+    markVersionSeen();
+    setNotesClosed(true);
+  };
+
   const latest = sessions?.find(session => session.id === lastSessionId) ?? sessions?.[0];
   const query = search.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
   const filtered = (sessions ?? []).filter(session =>
@@ -162,6 +183,20 @@ export default function EntryPage() {
           <div className="memo-brand">
             <p>男子体操の採点メモ</p>
             <h1>MAG <span>Judge Memo</span></h1>
+            <div className="memo-update">
+              <strong>v{version}</strong>
+              {updateCheck.status !== 'unknown' && (
+                <>
+                  <span role="status">
+                    {UPDATE_TEXT[updateCheck.status]}
+                    {updateCheck.status === 'latest' && updateCheck.checkedAt &&
+                      `（${updateCheck.checkedAt.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} 確認）`}
+                  </span>
+                  <button disabled={updateCheck.status === 'checking' || updateCheck.status === 'updating'}
+                    onClick={() => void checkForUpdate(true)}>更新を確認</button>
+                </>
+              )}
+            </div>
           </div>
           <div className="memo-mast-actions">
             {isPane ? (
@@ -181,6 +216,20 @@ export default function EntryPage() {
       </header>
 
       <main className="memo-main">
+        {notes && (
+          <section className="memo-notes" aria-labelledby="notes-title">
+            <div>
+              <h2 id="notes-title">v{version} に更新しました</h2>
+              {notes.map(note => (
+                <div key={note.version}>
+                  {notes.length > 1 && <h3>v{note.version}</h3>}
+                  <ul>{note.changes.map(change => <li key={change}>{change}</li>)}</ul>
+                </div>
+              ))}
+            </div>
+            <button onClick={closeNotes}>閉じる</button>
+          </section>
+        )}
         {latest && (
           <section className="memo-resume" aria-label="最近のセッション">
             <div>
@@ -305,12 +354,15 @@ export default function EntryPage() {
                   ))}
                 </div></fieldset>
                 <div className="memo-team-settings">
-                  <label>団体スコアの採用人数
+                  <label>団体スコア
                     <select value={teamTopN} onChange={event => setTeamTopN(Number(event.target.value))}>
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>{n}人</option>)}
+                      <option value={0}>団体なし</option>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>上位{n}人</option>)}
                     </select>
                   </label>
-                  <p>団体登録した選手の上位{teamTopN}人の決定点を合計します。</p>
+                  <p>{teamTopN > 0
+                    ? `団体登録した選手の上位${teamTopN}人の決定点を合計します。`
+                    : '個人の順位だけを出します。団体の登録欄は表示しません。'}</p>
                 </div>
                 <p className="memo-dialog-hint">作成後の「ローテ追加」で選手を登録できます。</p>
               </>
