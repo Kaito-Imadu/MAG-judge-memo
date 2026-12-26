@@ -169,10 +169,11 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
         <div className={`flex h-14 ${showEJudges ? 'border-t border-gray-300 dark:border-gray-700' : ''}`}>
           {renderInputCell(
             { kind: 'd' },
-            // D/ND は入力値をそのまま表示（5.45 を 5.5 と丸めて見せない）
+            // D/ND は入力値をそのまま表示（5.45 を 5.5 と丸めて見せない）。
+            // 未入力の D は 0 として計算するので、入れ忘れに気づけるよう薄い 0.0 を出す
             normalized.d !== undefined
               ? <span className={valueClass}>{formatNatural(normalized.d, 3)}</span>
-              : <span className={placeholderClass}>―</span>,
+              : <span className={placeholderClass}>0.0</span>,
             bonusDisabled ? 'w-[18%]' : 'w-[14%]',
           )}
           {renderInputCell(

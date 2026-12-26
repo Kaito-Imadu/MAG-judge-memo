@@ -63,7 +63,7 @@ export default function EntryPage() {
   const [judgeMode, setJudgeMode] = useState<Session['judgeMode']>('E');
   const [eJudgeCount, setEJudgeCount] = useState(4);
   const [selectedApparatus, setSelectedApparatus] = useState<Apparatus>('FX');
-  const [teamTopN, setTeamTopN] = useState(3);
+  const [teamTopN, setTeamTopN] = useState(3); // 0 は団体なし
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [filter, setFilter] = useState<Mode | 'all'>('all');
@@ -114,7 +114,7 @@ export default function EntryPage() {
         eJudgeCount,
         apparatus: showModal === 'competition' ? selectedApparatus : undefined,
         athletes: [],
-        teamScoring: showModal === 'competition' ? { topN: teamTopN } : undefined,
+        teamScoring: showModal === 'competition' && teamTopN > 0 ? { topN: teamTopN } : undefined,
       };
       await db.sessions.add(session);
       rememberSession(session.id);
@@ -354,12 +354,15 @@ export default function EntryPage() {
                   ))}
                 </div></fieldset>
                 <div className="memo-team-settings">
-                  <label>団体スコアの採用人数
+                  <label>団体スコア
                     <select value={teamTopN} onChange={event => setTeamTopN(Number(event.target.value))}>
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>{n}人</option>)}
+                      <option value={0}>団体なし</option>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => <option key={n} value={n}>上位{n}人</option>)}
                     </select>
                   </label>
-                  <p>団体登録した選手の上位{teamTopN}人の決定点を合計します。</p>
+                  <p>{teamTopN > 0
+                    ? `団体登録した選手の上位${teamTopN}人の決定点を合計します。`
+                    : '個人の順位だけを出します。団体の登録欄は表示しません。'}</p>
                 </div>
                 <p className="memo-dialog-hint">作成後の「ローテ追加」で選手を登録できます。</p>
               </>

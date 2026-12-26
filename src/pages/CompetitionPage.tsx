@@ -272,6 +272,8 @@ export default function CompetitionPage() {
   const currentRecord = pageRecords.find(r => r.pageNumber === currentPage);
   const currentRotation = resolveRotation(currentRecord, currentPage);
   const currentTeamName = currentRotation?.teamName;
+  // 団体設定ができる前のセッションでも、団体が登録済みなら編集できるようにする
+  const teamsEnabled = !!session?.teamScoring || rotations.some(r => r.teamName);
 
   const digitalNameDraft = nameEdits[currentPage] ?? currentRecord?.digitalAthleteName ?? '';
 
@@ -396,6 +398,7 @@ export default function CompetitionPage() {
         <AddRotationModal
           session={session}
           startAfterPage={totalPages === 1 && pageRecords.length === 0 ? 0 : totalPages}
+          teamsEnabled={teamsEnabled}
           onClose={() => setShowAddRotation(false)}
           onCreated={showUpdatedRotation}
         />
@@ -405,6 +408,7 @@ export default function CompetitionPage() {
         <EditRotationModal
           session={session}
           rotation={editingRotation}
+          teamsEnabled={teamsEnabled}
           onClose={() => setEditingRotation(null)}
           onSaved={({ newStart }) => showUpdatedRotation(newStart)}
         />

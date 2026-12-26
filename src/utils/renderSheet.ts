@@ -196,8 +196,9 @@ function drawScoreFooter(
   const lowerCells: ScoreCell[] = [
     {
       label: 'D',
-      value: formatNatural(digitalScores?.d),
-      missing: typeof digitalScores?.d !== 'number',
+      // E決定があれば、未入力の D は 0 として決定点に使われている
+      value: formatNatural(digitalScores?.d ?? 0),
+      missing: typeof digitalScores?.d !== 'number' && typeof eFinalVal !== 'number',
     },
     {
       label: 'E決定',

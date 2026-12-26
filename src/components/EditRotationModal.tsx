@@ -7,6 +7,7 @@ import { blockedByOtherPane } from '../utils/splitView';
 interface Props {
   session: Session;
   rotation: Rotation;
+  teamsEnabled: boolean; // 「団体なし」のセッションでは団体の登録欄を出さない
   onClose: () => void;
   // 保存後、親側で再読込してもらうためのコールバック。
   // newStart: 編集後の現ローテーションの先頭ページ番号。
@@ -33,7 +34,7 @@ interface ImportCandidate {
   hasContent: boolean;
 }
 
-export default function EditRotationModal({ session, rotation, onClose, onSaved }: Props) {
+export default function EditRotationModal({ session, rotation, teamsEnabled, onClose, onSaved }: Props) {
   const [rows, setRows] = useState<Row[]>(
     () => rotation.athletes.map((name, idx) => ({
       rid: `o${idx}`,
@@ -453,7 +454,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
             )}
           </div>
 
-          <div className="p-3 rounded-xl border-2 border-accent/40 bg-accent/5">
+          {teamsEnabled && <div className="p-3 rounded-xl border-2 border-accent/40 bg-accent/5">
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
@@ -479,7 +480,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
           {error && (
             <div className="text-sm text-danger bg-red-50 dark:bg-red-900/20 border border-danger/30 rounded-lg px-3 py-2">

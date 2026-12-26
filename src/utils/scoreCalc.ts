@@ -49,6 +49,7 @@ export function formatBonus(v: number): string {
 }
 
 // 決定点 = D + E決定 − ND + 加点
+// D が未入力なら 0 として計算する（D スコアの無い 10 点満点の試合があるため）。
 // finalManual が指定されていればそれを優先。
 // E決定は eFinalManual があればそれ、なければ eScores から計算。
 // 表示桁数は常に小数第3位まで。最低値は 0.000 にクランプ。
@@ -56,10 +57,11 @@ export function formatBonus(v: number): string {
 export function calcFinal(s: DigitalScores, apparatus?: Apparatus): number | undefined {
   if (typeof s.finalManual === 'number') return Math.max(0, roundN(s.finalManual, 3));
   const eFinal = typeof s.eFinalManual === 'number' ? s.eFinalManual : calcEFinal(s.e);
-  if (typeof s.d !== 'number' || typeof eFinal !== 'number') return undefined;
+  if (typeof eFinal !== 'number') return undefined;
+  const d = typeof s.d === 'number' ? s.d : 0;
   const nd = typeof s.nd === 'number' ? s.nd : 0;
   const bonus = getBonusValue(s, apparatus);
-  const raw = s.d + eFinal - nd + bonus;
+  const raw = d + eFinal - nd + bonus;
   return Math.max(0, roundN(raw, 3));
 }
 
