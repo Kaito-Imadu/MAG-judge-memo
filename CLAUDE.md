@@ -57,6 +57,7 @@ src/
 │   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
+│   ├── RemovalNotice.tsx # 削除した直後の知らせ（取り消す）
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
@@ -69,6 +70,7 @@ src/
 ├── hooks/
 │   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
+│   ├── useSheetRemoval.ts # 採点画面からの削除（消える動きと、取り消しつきの知らせ）
 │   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示

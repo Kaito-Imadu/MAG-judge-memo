@@ -50,6 +50,8 @@ interface Props {
   // 直前に見ていた用紙へ戻る／進む。行き先が無いときは undefined
   onHistoryBack?: () => void;
   onHistoryForward?: () => void;
+  // 「⋮」の「この採点画面を削除」
+  onDelete?: () => void;
   onApparatusChange?: (apparatus: Apparatus) => void;
   // 大会モード用デジタル選手名（親が管理。JudgeSheet は保存にのみ使う）
   digitalAthleteName?: string;
@@ -376,6 +378,7 @@ export default function JudgeSheet({
   onRoster,
   onHistoryBack,
   onHistoryForward,
+  onDelete,
   onHome,
   onApparatusChange,
   digitalAthleteName,
@@ -1840,13 +1843,22 @@ export default function JudgeSheet({
           <button onClick={() => { clear(); setShowMoreMenu(false); }}
             className="flex items-center gap-2 px-3 py-2 text-sm text-left text-danger font-bold min-h-[40px] hover:bg-red-50 dark:hover:bg-red-900/20">
             <span className="inline-block w-4 text-center">✕</span>
-            全消去
+            手書きを全消去
           </button>
+          {onDelete && (
+            <button onClick={() => { setShowMoreMenu(false); onDelete(); }}
+              className="flex items-center gap-2 px-3 py-2 text-sm text-left text-danger font-bold min-h-[44px] hover:bg-red-50 dark:hover:bg-red-900/20">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6M10 11v6M14 11v6" />
+              </svg>
+              この採点画面を削除
+            </button>
+          )}
         </div>
       </ToolbarPopover>
 
       {/* 2層Canvas: Static(下) + Active(上) を絶対配置で重ねる */}
-      <div ref={wrapRef} className="flex-1 min-h-0 relative" style={{ touchAction: 'none' }}>
+      <div ref={wrapRef} className="sheet-paper flex-1 min-h-0 relative" style={{ touchAction: 'none' }}>
         <canvas ref={staticCanvasRef}
           className="absolute inset-0 w-full h-full bg-white"
           style={{ touchAction: 'none', userSelect: 'none', pointerEvents: 'none' }} />

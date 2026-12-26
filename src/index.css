@@ -137,6 +137,22 @@ html, body, #root {
   .sheet-toolbar button { min-height: 44px; min-width: 44px; }
 }
 
+/* 採点画面の削除。用紙が落ちて消え、下から知らせが出る */
+.sheet-removing { overflow: hidden; }
+.sheet-removing .sheet-paper, .sheet-removing .score-strip { animation: sheet-remove .38s cubic-bezier(.4, 0, 1, 1) both; }
+.sheet-removing .sheet-paper { transform-origin: 50% 100%; box-shadow: 0 0 0 1px #94a3b8, 0 16px 40px rgb(15 23 42 / 35%); }
+@keyframes sheet-remove {
+  25% { transform: scale(.97); opacity: 1; }
+  to { transform: translateY(45%) scale(.55) rotate(-4deg); opacity: 0; }
+}
+.removal-notice { animation: notice-in .25s ease-out; }
+@keyframes notice-in { from { transform: translateY(24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-removing .sheet-paper, .sheet-removing .score-strip { animation-name: sheet-fade; }
+  .removal-notice { animation: none; }
+}
+@keyframes sheet-fade { to { opacity: 0; } }
+
 /* 2画面表示。縦向きでは上下に並べる */
 .split-view {
   display: flex;

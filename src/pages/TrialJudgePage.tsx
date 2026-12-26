@@ -14,6 +14,8 @@ import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, format
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetHistory } from '../hooks/useSheetHistory';
+import { useSheetRemoval } from '../hooks/useSheetRemoval';
+import RemovalNotice from '../components/RemovalNotice';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
 import { trialRecordId } from '../utils/trialAthletes';
@@ -97,6 +99,10 @@ export default function TrialJudgePage() {
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
   const [listQuery, setListQuery] = useState('');
   const { sheetRef, busy, run } = useSheetPageAction();
+  const { removing, notice, remove, closeNotice } = useSheetRemoval();
+  const [deletedRecord, setDeletedRecord] = useState<MemoRecord | null>(null);
+  // 削除や取り消しのあと、同じ用紙を読み込み直す
+  const [sheetRevision, setSheetRevision] = useState(0);
   const data = useSessionScores(showListPanel ? sessionId : undefined);
 
   const athleteName = athlete ?? '';
@@ -149,6 +155,30 @@ export default function TrialJudgePage() {
     const at = sheet.indexOf(':');
     return jumpTo(sheet.slice(at + 1), sheet.slice(0, at) as Apparatus);
   };
+
+  // 試技会では選手と種目の枠は残り、記録だけが消えて白紙に戻る
+  const deleteSheet = () => {
+    const label = `「${athleteName}」の ${currentApparatus}`;
+    if (!window.confirm(`${label}の採点を削除しますか？`)) return;
+    return run(() => remove(`${label}の採点を削除しました`, async () => {
+      const record = await db.memoRecords.get(recordId);
+      await db.memoRecords.delete(recordId);
+      setDeletedRecord(record ?? null);
+      setSheetRevision(v => v + 1);
+    }));
+  };
+
+  const undoDelete = () => run(async () => {
+    if (deletedRecord) {
+      const current = await db.memoRecords.get(deletedRecord.id);
+      if (hasMemoContent(current) && !window.confirm('削除した後に書いた内容は消えます。元の記録に戻しますか？')) return;
+      await db.memoRecords.put(deletedRecord);
+      navigate(`/trial/${sessionId}/judge/${encodeURIComponent(deletedRecord.athleteName)}/${deletedRecord.apparatus}`, { replace: true });
+      setDeletedRecord(null);
+      setSheetRevision(v => v + 1);
+    }
+    closeNotice();
+  });
 
   // 種目はそのままに、登録順で前後の選手へ移動する。
   // 名前変更などで一覧に無い選手を開いている場合は -1 になり、前後とも無効。
@@ -210,9 +240,10 @@ export default function TrialJudgePage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className="h-full" inert={showListPanel || showRanking}>
+      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={showListPanel || showRanking}>
         <SheetGate recordId={recordId} onOpenList={openListPanel} onHome={() => navigate('/')}>
           <JudgeSheet
+            key={sheetRevision}
             ref={sheetRef}
             apparatus={currentApparatus}
             eJudgeCount={session.eJudgeCount}
@@ -227,11 +258,14 @@ export default function TrialJudgePage() {
             onRoster={() => navigate(`/trial/${sessionId}?${new URLSearchParams({ athlete: athleteName })}`)}
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
+            onDelete={deleteSheet}
+            suppressSave={removing}
             onHome={() => navigate('/')}
             toolbarExtra={toolbarExtra}
           />
         </SheetGate>
       </div>
+      <RemovalNotice notice={showListPanel || showRanking ? null : notice} onUndo={undoDelete} onClose={closeNotice} />
 
       {showListPanel && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center overlay-inset"
