@@ -101,11 +101,6 @@ export default function SettingsModal({ onClose }: Props) {
             />
           </label>
 
-          <SettingSwitch label="点数を入れたら次の欄へ進む"
-            description="E と D を小数第1位まで入れると、テンキーを開いたまま次の空欄に移ります。"
-            checked={settings.autoAdvanceScore}
-            onChange={autoAdvanceScore => update({ autoAdvanceScore })} />
-
           <SettingSwitch label="横線を最初から入れる"
             description="新しい採点用紙を開いた時に1本追加します。"
             checked={settings.autoHorizontalLine}

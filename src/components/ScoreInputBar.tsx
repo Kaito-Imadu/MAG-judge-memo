@@ -4,7 +4,6 @@ import { calcEFinal, calcFinal, formatScore, formatNatural, formatBonus, roundN,
 import ScoreNumpad from './ScoreNumpad';
 import NDItemPanel from './NDItemPanel';
 import { getNDRules } from '../constants/deductions';
-import { loadJudgeSettings } from '../utils/settings';
 import type { LiveRank } from '../hooks/useSessionScores';
 
 interface Props {
@@ -53,14 +52,6 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
   const cellKey = (c: Editing) => `${c.kind}:${c.index ?? ''}`;
 
-  // テンキーを開いたまま続けて入力する順番。E決定は E1..EN が無いときだけ直接入力する
-  const flow: Editing[] = [
-    ...eArr.map((_, index): Editing => ({ kind: 'e', index })),
-    { kind: 'd' },
-    ...(directEFinalInput ? [{ kind: 'eFinal' } as const] : []),
-    { kind: 'nd' },
-  ];
-
   // 入力範囲: Eスコアは 0〜10、それ以外は 0以上のみ
   const cellRange = (c: Editing): { min: number; max?: number } => {
     if (c.kind === 'e' || c.kind === 'eFinal') return { min: 0, max: 10 };
@@ -107,14 +98,8 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
   };
 
   // テンキーから値が変わるたびに親state へ反映（自動保存）。OK は押さなくて良い。
-  // E と D は 0.1 刻みなので、小数第1位まで入ったら次の空欄へ進む。すべて埋まっていれば動かない。
-  const onLiveChange = (v: number | undefined, complete: boolean) => {
-    if (!editing) return;
-    onChange(applyValue(editing, v));
-    if (!complete || (editing.kind !== 'e' && editing.kind !== 'd') || !loadJudgeSettings().autoAdvanceScore) return;
-    const at = flow.findIndex(c => cellKey(c) === cellKey(editing));
-    const nextEmpty = flow.slice(at + 1).find(c => cellValue(c) === undefined);
-    if (nextEmpty) setEditing(nextEmpty);
+  const onLiveChange = (v: number | undefined) => {
+    if (editing) onChange(applyValue(editing, v));
   };
 
   // 選んだ項目の分だけ ND を増減する。先に手入力した分は残す
@@ -267,12 +252,8 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
 
       {editing && (
         <ScoreNumpad
-          cellKey={cellKey(editing)}
-          revision={editing.kind === 'nd' ? ndRevision : 0}
-          cells={flow.some(c => cellKey(c) === cellKey(editing))
-            ? flow.map(c => ({ key: cellKey(c), label: cellLabel(c), value: formatNatural(cellValue(c), 3) }))
-            : []}
-          onSelectCell={key => setEditing(flow.find(c => cellKey(c) === key) ?? null)}
+          key={cellKey(editing)}
+          revision={ndRevision}
           initial={cellValue(editing)}
           allowTwoDigitInteger={editing.kind === 'final'}
           label={cellLabel(editing)}
@@ -280,7 +261,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
           max={cellRange(editing).max}
           onChange={onLiveChange}
           onClose={() => setEditing(null)}
-          aside={ndRules.length > 0 && editing.kind !== 'bonus' && editing.kind !== 'final'
+          aside={ndRules.length > 0 && editing.kind === 'nd'
             ? <NDItemPanel rules={ndRules} items={normalized.ndItems ?? {}} onChange={changeNDItems} />
             : undefined}
         />

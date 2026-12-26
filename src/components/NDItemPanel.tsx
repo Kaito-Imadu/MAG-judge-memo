@@ -6,7 +6,7 @@ interface Props {
   onChange: (items: Record<string, number>) => void;
 }
 
-// ND の項目を選んで合計に反映する。テンキーの横に、どの欄を入力中でも出しておく
+// ND の項目を選んで合計に反映する。ND 欄のテンキーの横に出す
 export default function NDItemPanel({ rules, items, onChange }: Props) {
   const setCount = (rule: NDRule, key: string, count: number) => {
     const next = { ...items };

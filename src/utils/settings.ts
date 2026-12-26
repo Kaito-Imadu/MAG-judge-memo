@@ -7,8 +7,6 @@ export interface JudgeSettings {
   // 画面上端に足す余白(px)。iOS 26+ がステータスバー下に描くぼかし帯から
   // ツールバー／ヘッダーの中身を逃がすために使う
   topInsetExtra: number;
-  // E・D を小数第1位まで入れたら、テンキーを開いたまま次の空欄へ進む
-  autoAdvanceScore: boolean;
 }
 
 const SETTINGS_KEY = 'judge-settings';
@@ -19,7 +17,6 @@ export const DEFAULT_JUDGE_SETTINGS: JudgeSettings = {
   horizontalLineLengthRatio: 0.8,
   fxDefaultHorizontalLines: 1,
   topInsetExtra: 24,
-  autoAdvanceScore: true,
 };
 
 const TOP_INSET_CSS_VAR = '--app-top-extra';
@@ -45,7 +42,6 @@ export function normalizeJudgeSettings(value: Partial<JudgeSettings> | null | un
       0,
       64,
     ),
-    autoAdvanceScore: Boolean(value?.autoAdvanceScore ?? DEFAULT_JUDGE_SETTINGS.autoAdvanceScore),
   };
 }
 

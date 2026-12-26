@@ -14,6 +14,7 @@ import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, format
 import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { useSheetHistory } from '../hooks/useSheetHistory';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 import { useScrollToActive } from '../hooks/useScrollToActive';
@@ -116,6 +117,9 @@ export default function CompetitionPage() {
   const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
+  // ページ番号を振り直すと sheetRevision が変わり、履歴は最初からになる
+  const history = useSheetHistory(session ? String(currentPage) : null, { resetKey: sheetRevision });
+  const openVisited = (page: string) => run(() => setCurrentPage(Number(page)));
 
   useEffect(() => {
     if (!sessionId) return;
@@ -326,7 +330,7 @@ export default function CompetitionPage() {
         ▶
       </button>
       <button onClick={openPageList}
-        className="toolbar-duplicate px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
+        className="px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>
@@ -363,7 +367,8 @@ export default function CompetitionPage() {
             pageNumber={currentPage}
             showApparatusTabs={false}
             toolbarExtra={pageNav}
-            onBack={openPageList}
+            onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
+            onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onHome={() => navigate('/')}
             digitalAthleteName={digitalNameDraft}
             headerOverlay={headerOverlay}

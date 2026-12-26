@@ -1,20 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
-export interface NumpadCell {
-  key: string;
-  label: string;
-  value: string;   // 未入力は空文字
-}
-
 interface Props {
-  // 入力中の欄。変わると、開いたまま新しい欄の値に切り替わる
-  cellKey: string;
-  // 入力中の欄の値をテンキー以外（ND の項目）から変えたときに増やす
+  // 値をテンキー以外（ND の項目）から変えたときに増やす。開いたまま表示を合わせる
   revision: number;
-  // テンキーを閉じずに行き来できる欄。空なら表示しない
-  cells: NumpadCell[];
-  onSelectCell: (key: string) => void;
   initial: number | undefined;
   label: string;
   // 整数部2桁（10点台）を入力できるか。決定点のみ true。
@@ -22,8 +11,8 @@ interface Props {
   allowTwoDigitInteger?: boolean;
   min?: number;            // 範囲下限（含む）。デフォルト 0
   max?: number;            // 範囲上限（含む）
-  // 押すたびに値を通知（自動保存）。complete は小数第1位まで入った合図
-  onChange: (value: number | undefined, complete: boolean) => void;
+  // 押すたびに値を通知（自動保存）
+  onChange: (value: number | undefined) => void;
   onClose: () => void;
   // テンキーの横に並べるもの（ND の項目）
   aside?: ReactNode;
@@ -51,17 +40,16 @@ function initialText(initial: number | undefined): string {
 
 // 数字テンキー: タップごとに親へ値を反映（保存）。OKボタンは無く、閉じる / 背景タップ / Esc / Enter で終了。
 // 既存値がある状態で最初に数字を押すと、追記ではなく置き換えになる（8.5 → 「3」で 8.53 にしない）。
-export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, initial, label, allowTwoDigitInteger = false, min = 0, max, onChange, onClose, aside }: Props) {
+export default function ScoreNumpad({ revision, initial, label, allowTwoDigitInteger = false, min = 0, max, onChange, onClose, aside }: Props) {
   const [text, setText] = useState(() => initialText(initial));
   // 既存値を表示したまま未編集か。true の間に数字・小数点を押すと置き換え
   const [pristine, setPristine] = useState(initial !== undefined);
   // 上限ありのセル（E: 0〜10）は整数部1桁（10 は「10.0」キー）
   const twoDigit = allowTwoDigitInteger && max === undefined;
   const [error, setError] = useState('');
-  // 欄が変わったら入力中の内容を入れ替える。開き直すと背景がちらつくため、ダイアログは使い続ける
-  const [shown, setShown] = useState({ cellKey, revision });
-  if (shown.cellKey !== cellKey || shown.revision !== revision) {
-    setShown({ cellKey, revision });
+  const [shownRevision, setShownRevision] = useState(revision);
+  if (shownRevision !== revision) {
+    setShownRevision(revision);
     setText(initialText(initial));
     setPristine(initial !== undefined);
     setError('');
@@ -89,7 +77,7 @@ export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, in
   }, []);
 
   // 範囲外になる入力は受け付けない（表示と保存値を常に一致させる）
-  const edit = (raw: string, typedDigit = false) => {
+  const edit = (raw: string) => {
     const next = normalize(raw, twoDigit);
     const value = next === '' ? undefined : Number(next);
     if (value !== undefined && (!Number.isFinite(value) || value < min || (max !== undefined && value > max))) {
@@ -99,7 +87,7 @@ export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, in
     setError('');
     setPristine(false);
     setText(next);
-    onChange(value, typedDigit && /\.\d$/.test(next));
+    onChange(value);
   };
 
   const press = (key: string) => {
@@ -124,11 +112,11 @@ export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, in
         if (!base.includes('.')) edit((base || '0') + '.');
         break;
       case '10.0':
-        edit(key, true);
+        edit(key);
         break;
       default:
-        if (!base.includes('.')) edit(base + key, true);
-        else if (base.length - base.indexOf('.') <= 3) edit(base + key, true);
+        if (!base.includes('.')) edit(base + key);
+        else if (base.length - base.indexOf('.') <= 3) edit(base + key);
     }
   };
 
@@ -164,18 +152,6 @@ export default function ScoreNumpad({ cellKey, revision, cells, onSelectCell, in
       </div>
       <div className="flex gap-4 max-sm:flex-col">
         <div className="min-w-0 flex-1">
-          {cells.length > 0 && (
-            <div className="mb-3 flex gap-1" role="group" aria-label="入力する欄">
-              {cells.map(cell => (
-                <button key={cell.key} onClick={() => onSelectCell(cell.key)}
-                  aria-current={cell.key === cellKey ? 'true' : undefined}
-                  className="score-pad-cell">
-                  <span className="text-[11px] font-bold leading-none">{cell.label}</span>
-                  <span className="font-mono text-sm font-semibold leading-none tabular-nums">{cell.value || '―'}</span>
-                </button>
-              ))}
-            </div>
-          )}
           <div className="mb-3 flex min-h-16 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-white">
             <span className="text-xs text-slate-600 dark:text-slate-300">
               {max !== undefined ? `${min}〜${max}` : ''}

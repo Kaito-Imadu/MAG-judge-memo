@@ -13,6 +13,7 @@ import SheetThumbnail from '../components/SheetThumbnail';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
+import { useSheetHistory } from '../hooks/useSheetHistory';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
 import { trialRecordId } from '../utils/trialAthletes';
@@ -101,6 +102,14 @@ export default function TrialJudgePage() {
   const athleteName = athlete ?? '';
   const currentApparatus = (apparatus?.toUpperCase() ?? 'FX') as Apparatus;
 
+  // 用紙は「種目:選手名」で表す
+  const visitable = !!session?.athletes.includes(athleteName) && !!APPARATUS_MAP[currentApparatus];
+  const history = useSheetHistory(visitable ? `${currentApparatus}:${athleteName}` : null, {
+    resetKey: sessionId ?? '',
+    keepAs: sessionId,
+    isValid: sheet => !!session?.athletes.includes(sheet.slice(sheet.indexOf(':') + 1)),
+  });
+
   // 現在の listApparatus の選手一覧（決定点で順位付け）
   const listRows = useMemo(() => {
     if (!session) return [];
@@ -135,6 +144,11 @@ export default function TrialJudgePage() {
     setShowListPanel(false);
     navigate(`/trial/${sessionId}/judge/${encodeURIComponent(name)}/${a}`, { replace: true });
   });
+
+  const openVisited = (sheet: string) => {
+    const at = sheet.indexOf(':');
+    return jumpTo(sheet.slice(at + 1), sheet.slice(0, at) as Apparatus);
+  };
 
   // 種目はそのままに、登録順で前後の選手へ移動する。
   // 名前変更などで一覧に無い選手を開いている場合は -1 になり、前後とも無効。
@@ -179,9 +193,9 @@ export default function TrialJudgePage() {
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={openListPanel}
         title="一覧を表示"
-        className="toolbar-duplicate flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
-        <span>📋</span>
+        <span className="toolbar-label">📋</span>
         <span>一覧</span>
       </button>
       <button onClick={() => run(() => setShowRanking(true))}
@@ -210,7 +224,9 @@ export default function TrialJudgePage() {
             pageNumber={0}
             showApparatusTabs={true}
             onApparatusChange={handleApparatusChange}
-            onBack={() => navigate(`/trial/${sessionId}?${new URLSearchParams({ athlete: athleteName })}`)}
+            onRoster={() => navigate(`/trial/${sessionId}?${new URLSearchParams({ athlete: athleteName })}`)}
+            onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
+            onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onHome={() => navigate('/')}
             toolbarExtra={toolbarExtra}
           />
