@@ -199,7 +199,7 @@ export default function IndividualPage() {
         ▶
       </button>
       <button onClick={openPageList}
-        className="toolbar-duplicate px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[44px]
+        className="px-2 py-0.5 rounded text-xs bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[44px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>

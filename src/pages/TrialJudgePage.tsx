@@ -179,9 +179,9 @@ export default function TrialJudgePage() {
       <div className="w-px h-4 bg-gray-300" />
       <button onClick={openListPanel}
         title="一覧を表示"
-        className="toolbar-duplicate flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
+        className="flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold min-h-[44px]
                    bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600">
-        <span>📋</span>
+        <span className="toolbar-label">📋</span>
         <span>一覧</span>
       </button>
       <button onClick={() => run(() => setShowRanking(true))}

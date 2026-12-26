@@ -326,7 +326,7 @@ export default function CompetitionPage() {
         ▶
       </button>
       <button onClick={openPageList}
-        className="toolbar-duplicate px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
+        className="px-3 py-1.5 rounded-lg text-sm bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-bold min-h-[40px]
                    hover:bg-gray-200 dark:hover:bg-gray-600">
         一覧
       </button>
