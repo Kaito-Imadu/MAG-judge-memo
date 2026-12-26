@@ -86,6 +86,7 @@ src/
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
+    ├── releaseNotes.ts   # 更新後の最初の起動で出す変更点（CHANGELOG.md を読む）
     ├── splitView.ts      # 2画面表示の状態、親子の連絡、もう一方の画面が開いているセッションの確認
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
@@ -240,4 +241,4 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - 日本語UIテキストはハードコード可（i18n不要）
 - コミット規約: `feat:` / `fix:` / `refactor:` / `style:` / `docs:` / `chore:`
 - **バージョン更新**: 変更をmergeするたびに `package.json` の `version` を更新すること。規模に応じてメジャー/マイナー/パッチを判断（新機能=マイナー、バグ修正=パッチ）
-- **更新履歴とタグ**: 版を上げたら `CHANGELOG.md` の先頭に、利用者から見た変更点を書く。main に入れたら、そのコミットに `v2.31.0` の形の注釈付きタグを付けて push する
+- **更新履歴とタグ**: 版を上げたら `CHANGELOG.md` の先頭に、利用者から見た変更点を `- ` の行で書く（更新後のホームにそのまま出る）。main に入れたら、そのコミットに `v2.31.0` の形の注釈付きタグを付けて push する

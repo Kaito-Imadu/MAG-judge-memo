@@ -8,7 +8,8 @@ import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
 import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
-import { applyAppUpdate, useAppUpdateReady } from '../utils/appUpdate';
+import { applyAppUpdate, checkForUpdate, useAppUpdateReady, useUpdateCheck, type UpdateStatus } from '../utils/appUpdate';
+import { markVersionSeen, unseenNotes } from '../utils/releaseNotes';
 import { requestPersistence } from '../utils/backup';
 import { blockedByOtherPane, closePane, isPane, reportPaneHome, setSplitOpen } from '../utils/splitView';
 import './EntryPage.css';
@@ -24,6 +25,15 @@ const MODES: { mode: Mode; label: string; description: string }[] = [
 const MODE_NAMES = { trial: '試技会', competition: '大会', individual: '個別' };
 const UPDATE_DELAY_MS = 1000;
 const LAST_SESSION_KEY = 'mag.last-opened-session';
+
+const UPDATE_TEXT: Record<UpdateStatus, string> = {
+  unknown: '',
+  checking: '更新を確認しています…',
+  latest: '最新の版です',
+  updating: '新しい版に切り替えます…',
+  offline: 'オフラインのため更新を確認できません',
+  failed: '更新を確認できませんでした',
+};
 
 function sessionDetails(session: Session) {
   const apparatus = session.apparatus ? APPARATUS_MAP[session.apparatus] : undefined;
@@ -70,6 +80,7 @@ export default function EntryPage() {
 
   // 新しい版は、入力途中のものが無いホーム画面でだけ自動で切り替える
   const updateReady = useAppUpdateReady();
+  const updateCheck = useUpdateCheck();
   const idle = !showModal && !showSettings && !editingId && !search && !creating;
   useEffect(() => {
     if (!updateReady || !idle) return;
@@ -147,6 +158,16 @@ export default function EntryPage() {
     setEditingId(current => current === editingId ? null : current);
   };
 
+  // 更新されて最初の起動なら、何が変わったかを閉じるまで出す
+  const [notesClosed, setNotesClosed] = useState(false);
+  const notes = sessions && !isPane && !notesClosed ? unseenNotes(sessions.length > 0) : null;
+  const firstRun = !isPane && sessions?.length === 0 && !notes;
+  useEffect(() => { if (firstRun) markVersionSeen(); }, [firstRun]);
+  const closeNotes = () => {
+    markVersionSeen();
+    setNotesClosed(true);
+  };
+
   const latest = sessions?.find(session => session.id === lastSessionId) ?? sessions?.[0];
   const query = search.trim().normalize('NFKC').toLocaleLowerCase('ja-JP');
   const filtered = (sessions ?? []).filter(session =>
@@ -162,6 +183,20 @@ export default function EntryPage() {
           <div className="memo-brand">
             <p>男子体操の採点メモ</p>
             <h1>MAG <span>Judge Memo</span></h1>
+            <div className="memo-update">
+              <strong>v{version}</strong>
+              {updateCheck.status !== 'unknown' && (
+                <>
+                  <span role="status">
+                    {UPDATE_TEXT[updateCheck.status]}
+                    {updateCheck.status === 'latest' && updateCheck.checkedAt &&
+                      `（${updateCheck.checkedAt.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} 確認）`}
+                  </span>
+                  <button disabled={updateCheck.status === 'checking' || updateCheck.status === 'updating'}
+                    onClick={() => void checkForUpdate(true)}>更新を確認</button>
+                </>
+              )}
+            </div>
           </div>
           <div className="memo-mast-actions">
             {isPane ? (
@@ -181,6 +216,20 @@ export default function EntryPage() {
       </header>
 
       <main className="memo-main">
+        {notes && (
+          <section className="memo-notes" aria-labelledby="notes-title">
+            <div>
+              <h2 id="notes-title">v{version} に更新しました</h2>
+              {notes.map(note => (
+                <div key={note.version}>
+                  {notes.length > 1 && <h3>v{note.version}</h3>}
+                  <ul>{note.changes.map(change => <li key={change}>{change}</li>)}</ul>
+                </div>
+              ))}
+            </div>
+            <button onClick={closeNotes}>閉じる</button>
+          </section>
+        )}
         {latest && (
           <section className="memo-resume" aria-label="最近のセッション">
             <div>
