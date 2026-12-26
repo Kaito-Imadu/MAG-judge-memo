@@ -6,12 +6,16 @@ import NoticeScreen from './components/NoticeScreen'
 import { applyTopInsetExtra, loadJudgeSettings } from './utils/settings'
 import { initializeAppearance } from './utils/appearance'
 import { startAppUpdates } from './utils/appUpdate'
+import { isPane } from './utils/splitView'
 
+// 2画面表示の中では、画面の端の余白は親（SplitView）が取る
+if (isPane) document.documentElement.dataset.pane = ''
 applyTopInsetExtra(loadJudgeSettings().topInsetExtra)
 const disposeAppearance = initializeAppearance()
 if (import.meta.hot) import.meta.hot.dispose(disposeAppearance)
 
-startAppUpdates()
+// 更新の切り替えは親だけが行う
+if (!isPane) startAppUpdates()
 
 // 想定外のエラーで React の画面が外れたとき、白い画面のままにしない
 function showCrashScreen() {

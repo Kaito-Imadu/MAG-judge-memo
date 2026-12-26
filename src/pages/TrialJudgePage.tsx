@@ -5,6 +5,7 @@ import type { MemoRecord } from '../db/database';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
+import SheetGate from '../components/SheetGate';
 import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
 import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
@@ -196,22 +197,24 @@ export default function TrialJudgePage() {
   return (
     <div className="relative h-full" inert={busy}>
       <div className="h-full" inert={showListPanel || showRanking}>
-        <JudgeSheet
-          ref={sheetRef}
-          apparatus={currentApparatus}
-          eJudgeCount={session.eJudgeCount}
-          recordId={recordId}
-          sessionId={sessionId}
-          sessionName={session.name}
-          mode="trial"
-          athleteName={athleteName}
-          pageNumber={0}
-          showApparatusTabs={true}
-          onApparatusChange={handleApparatusChange}
-          onBack={() => navigate(`/trial/${sessionId}?${new URLSearchParams({ athlete: athleteName })}`)}
-          onHome={() => navigate('/')}
-          toolbarExtra={toolbarExtra}
-        />
+        <SheetGate recordId={recordId} onOpenList={openListPanel} onHome={() => navigate('/')}>
+          <JudgeSheet
+            ref={sheetRef}
+            apparatus={currentApparatus}
+            eJudgeCount={session.eJudgeCount}
+            recordId={recordId}
+            sessionId={sessionId}
+            sessionName={session.name}
+            mode="trial"
+            athleteName={athleteName}
+            pageNumber={0}
+            showApparatusTabs={true}
+            onApparatusChange={handleApparatusChange}
+            onBack={() => navigate(`/trial/${sessionId}?${new URLSearchParams({ athlete: athleteName })}`)}
+            onHome={() => navigate('/')}
+            toolbarExtra={toolbarExtra}
+          />
+        </SheetGate>
       </div>
 
       {showListPanel && (

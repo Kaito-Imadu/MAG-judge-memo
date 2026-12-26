@@ -55,6 +55,8 @@ src/
 │   ├── ScoreInputBar.tsx # Canvas下部の薄型2段デジタルスコア入力バー
 │   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキー（開いたまま欄を移動できる）
 │   ├── NDItemPanel.tsx   # テンキー横の ND 項目（ゆか・つり輪・跳馬）
+│   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
+│   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
@@ -83,6 +85,7 @@ src/
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
+    ├── splitView.ts      # 2画面表示の状態、親子の連絡、もう一方の画面が開いているセッションの確認
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）
     ├── exportSheet.ts    # PNG画像エクスポート（6種目合成）+ Web Share API 共有
@@ -183,6 +186,14 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - **同名団体**: 別ローテで同じ団体名（前後空白除く）を入れると、団体ランキングでは同一チームに合算される（メンバーを連結して上位N人を採用）
 - **人数不足**: メンバー数 < N の団体は参考表示（順位なし）
 - **rotationId 保持**: `JudgeSheet` の自動保存は `db.memoRecords.put()` で全フィールド上書きするため、`rotationId` を props で受け取り保存時に保持する必要がある。フォールバックとして `Rotation.startPage` 範囲でも紐付け解決する
+
+## 2画面表示
+- ホームの「2画面で開く」で `SplitView` が同じアプリを `?pane=1` / `?pane=2` の iframe で並べる。ホーム画面に追加したアプリは窓を2つ持てず、Safari とは保存領域が別になるため、アプリの中で分ける
+- 閉じるのは各画面のホームから。残った画面は読み込み直さない（ストップウォッチと取り消し履歴を保つ）。残りもホームに戻ると通常の1画面になる
+- **同じ用紙は片方だけ**: `JudgeSheet` は用紙を丸ごと上書きするので、採点画面は必ず `SheetGate`（Web Locks）で包む
+- **番号や名前の付け替え・削除の前に `blockedByOtherPane(sessionId)` を呼ぶ**: もう一方が同じセッションを開いている間は行わない
+- Service Worker の更新は親だけが行い、2画面表示の間は切り替えない
+- 画面の端の余白は `--app-top-inset` / `--app-bottom-inset` を使う（`env()` を直接使うと2画面表示で二重になる）
 
 ## UI/UX 原則
 1. iPad Landscape（横向き）メインレイアウト

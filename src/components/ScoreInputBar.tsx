@@ -206,7 +206,7 @@ export default function ScoreInputBar({ value, eJudgeCount, apparatus, rank, onC
               左（本体）: OFF↔ON をトグル（値は bonusValue ?? 0.1 を維持）
               右の ⋯: ScoreNumpad で加点値を任意に設定（幅44px × セル高さ56px のタッチ領域） */}
           {!bonusDisabled && (
-            <div className={`w-[16%] h-full flex border-r border-gray-300 dark:border-gray-700 last:border-r-0 select-none transition-colors ${
+            <div className={`w-[16%] min-w-24 shrink-0 h-full flex border-r border-gray-300 dark:border-gray-700 last:border-r-0 select-none transition-colors ${
               normalized.bonus ? 'bg-success/10' : ''
             }`}>
               <button

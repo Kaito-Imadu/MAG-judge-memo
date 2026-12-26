@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { db } from '../db/database';
 import type { Rotation, Session, MemoRecord } from '../db/database';
 import { hasMemoContent } from '../utils/memoContent';
+import { blockedByOtherPane } from '../utils/splitView';
 
 interface Props {
   session: Session;
@@ -193,7 +194,7 @@ export default function EditRotationModal({ session, rotation, onClose, onSaved 
     && (!isTeam || teamName.trim().length > 0);
 
   const handleSave = async () => {
-    if (!canSave || submitting) return;
+    if (!canSave || submitting || blockedByOtherPane(session.id)) return;
     setSubmitting(true);
     try {
       const newTeamName = isTeam ? teamName.trim() : undefined;

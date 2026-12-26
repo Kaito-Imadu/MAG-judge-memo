@@ -17,6 +17,7 @@ import { shareFiles } from '../utils/share';
 import { loadVaultView, nextVaultScale, saveVaultView } from '../utils/vaultView';
 import { useThemeColor } from '../hooks/useThemeColor';
 import { useWakeLock } from '../hooks/useWakeLock';
+import { markPenUse, penUsedWithin } from '../utils/splitView';
 
 interface Point { x: number; y: number }
 interface Stroke { points: Point[]; color: string; width: number }
@@ -1033,7 +1034,7 @@ export default function JudgeSheet({
       const isTouch = e.pointerType === 'touch';
       if (isTouch && drawing.current) return; // 手のひらが横線のハンドルに触れても筆記を継続する
       if (!isTouch && drawing.current) resetStuckState();
-      if (e.pointerType === 'pen') { penDown = true; lastPenTime = now; }
+      if (e.pointerType === 'pen') { penDown = true; lastPenTime = now; markPenUse(); }
       const p = getPos(e);
       logPtr({ ev: 'down', pt: e.pointerType, pid: e.pointerId, x: p.x, y: p.y, pr: e.pressure, d: drawing.current, a: activePointerId.current, cap: safeHasCapture(e.pointerId) });
 
@@ -1099,7 +1100,7 @@ export default function JudgeSheet({
       lastPtrEventTime = performance.now();
       if (e.pointerType === 'pen') {
         penDown = e.buttons !== 0 || e.pressure > 0;
-        if (penDown) lastPenTime = lastPtrEventTime;
+        if (penDown) { lastPenTime = lastPtrEventTime; markPenUse(); }
       }
       // 異常検知: drawing 中なのに pointerId が違う move が来たら記録（高シグナル）
       if (drawing.current && activePointerId.current !== null && e.pointerId !== activePointerId.current) {
@@ -1224,7 +1225,7 @@ export default function JudgeSheet({
     const onTouchStart = (e: TouchEvent) => {
       e.preventDefault();
       // 書いている手のひらや指の付け根を操作と取り違えないよう、ペンの使用中と直後は受け付けない
-      if (penDown || performance.now() - lastPenTime < PEN_GESTURE_GUARD_MS) {
+      if (penDown || performance.now() - lastPenTime < PEN_GESTURE_GUARD_MS || penUsedWithin(PEN_GESTURE_GUARD_MS)) {
         lastTwoFingerTap = 0;
         return;
       }
