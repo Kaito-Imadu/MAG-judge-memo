@@ -45,7 +45,11 @@ interface Props {
   pageNumber?: number;
   showApparatusTabs?: boolean;
   toolbarExtra?: ReactNode;
-  onBack?: () => void;
+  // 試技会モードで名簿（選手の画面）へ戻る
+  onRoster?: () => void;
+  // 直前に見ていた用紙へ戻る／進む。行き先が無いときは undefined
+  onHistoryBack?: () => void;
+  onHistoryForward?: () => void;
   onApparatusChange?: (apparatus: Apparatus) => void;
   // 大会モード用デジタル選手名（親が管理。JudgeSheet は保存にのみ使う）
   digitalAthleteName?: string;
@@ -66,6 +70,9 @@ const COLORS = [
   { value: '#E74C3C' },
   { value: '#2E86C1' },
 ];
+// ツールバー右端の移動ボタン
+const navButtonClass = 'shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px] border border-gray-300 dark:border-gray-600 ' +
+  'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-30';
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
 const SAVE_DEBOUNCE = 500;
 // 書き続けている間も、最初の未保存の変更からこの時間が過ぎたら保存する
@@ -366,7 +373,9 @@ export default function JudgeSheet({
   pageNumber = 0,
   showApparatusTabs = true,
   toolbarExtra,
-  onBack,
+  onRoster,
+  onHistoryBack,
+  onHistoryForward,
   onHome,
   onApparatusChange,
   digitalAthleteName,
@@ -1556,11 +1565,8 @@ export default function JudgeSheet({
     onApparatusChange?.(a);
   };
 
-  const handleBack = async () => {
-    if (!await saveBeforeNavigation()) return;
-    if (onBack) onBack();
-    else if (onHome) onHome();
-    else navigate('/');
+  const handleRoster = async () => {
+    if (await saveBeforeNavigation()) onRoster?.();
   };
 
   const handleHome = async () => {
@@ -1621,7 +1627,7 @@ export default function JudgeSheet({
       {/* touchAction: manipulation で 300ms 遅延を抑止し、isolation で Canvas 側ポインターキャプチャから分離 */}
       {/* onPointerDown 保険: Canvas に詰まったポインターキャプチャをツールバータップ時に強制解放
           (Apple Pencil 切断で drawing 状態が残ったまま toolbar が無反応化する事象への対策) */}
-      <div role="group" aria-label="採点ツール" className="sheet-toolbar flex flex-wrap items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap relative z-10"
+      <div role="group" aria-label="採点ツール" data-mode={mode} className="sheet-toolbar flex flex-wrap items-center gap-1 px-2 py-2 bg-gray-100 dark:bg-gray-800 shrink-0 whitespace-nowrap relative z-10"
            style={{ touchAction: 'manipulation', isolation: 'isolate', paddingTop: 'max(var(--app-top-inset), 0.5rem)' }}
            onPointerDownCapture={() => {
              if (drawing.current || activePointerId.current !== null) {
@@ -1730,21 +1736,22 @@ export default function JudgeSheet({
             ))}
           </div>
         )}
-        {onBack && (
-          <button onClick={handleBack} title="戻る" aria-label="戻る"
-            className="ml-auto shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
-                       bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
-                       hover:bg-gray-200 dark:hover:bg-gray-600">
-            ← <span className="toolbar-nav-label">戻る</span>
+        <div className="ml-auto flex shrink-0 gap-1">
+          <button onClick={onHistoryBack} disabled={!onHistoryBack}
+            title="直前に見ていた用紙へ戻る" aria-label="直前に見ていた用紙へ戻る" className={navButtonClass}>
+            ←<span className="toolbar-history-label"> 戻る</span>
           </button>
-        )}
-        <button onClick={handleHome}
-          className={`${onBack ? '' : 'ml-auto'} shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px]
-                      bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 border border-gray-300 dark:border-gray-600
-                      hover:bg-gray-200 dark:hover:bg-gray-600`}
-          title="ホーム" aria-label="ホーム">
-          ⌂ <span className="toolbar-nav-label">ホーム</span>
-        </button>
+          <button onClick={onHistoryForward} disabled={!onHistoryForward}
+            title="戻る前の用紙へ進む" aria-label="戻る前の用紙へ進む" className={navButtonClass}>
+            <span className="toolbar-history-label">進む </span>→
+          </button>
+          {onRoster && (
+            <button onClick={handleRoster} title="名簿へ戻る" aria-label="名簿へ戻る" className={navButtonClass}>名簿</button>
+          )}
+          <button onClick={handleHome} title="ホーム" aria-label="ホーム" className={navButtonClass}>
+            ⌂ <span className="toolbar-label">ホーム</span>
+          </button>
+        </div>
       </div>
 
       {/* ポップオーバー: ツールバーの overflow に依存しないよう Portal で body に出す */}

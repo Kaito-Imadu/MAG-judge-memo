@@ -10,6 +10,7 @@ import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useScrollToActive } from '../hooks/useScrollToActive';
+import { useSheetHistory } from '../hooks/useSheetHistory';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 
@@ -90,6 +91,14 @@ export default function IndividualPage() {
   const getAppState = (a: Apparatus): AppPageState =>
     pageStateByApp[a] ?? { currentPage: 1, totalPages: 1 };
   const { currentPage, totalPages } = getAppState(apparatus);
+
+  // ページ番号を振り直すと sheetRevision が変わり、履歴は最初からになる
+  const history = useSheetHistory(session ? `${apparatus}:${currentPage}` : null, { resetKey: sheetRevision });
+  const openVisited = (sheet: string) => run(() => {
+    const [a, page] = sheet.split(':') as [Apparatus, string];
+    setApparatus(a);
+    updateAppState(a, { currentPage: Number(page) });
+  });
 
   const updateAppState = (a: Apparatus, patch: Partial<AppPageState>) => {
     setPageStateByApp(prev => ({
@@ -205,7 +214,7 @@ export default function IndividualPage() {
       </button>
       <button onClick={addPage} title="次のページを追加" aria-label="次のページを追加"
         className="px-2 py-0.5 rounded text-xs bg-accent text-white font-bold min-h-[44px]">
-        + <span className="toolbar-nav-label">次のページ</span>
+        + <span className="toolbar-label">次のページ</span>
       </button>
     </>
   );
@@ -229,7 +238,8 @@ export default function IndividualPage() {
             pageNumber={currentPage}
             showApparatusTabs={true}
             toolbarExtra={pageNav}
-            onBack={openPageList}
+            onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
+            onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onHome={() => navigate('/')}
             onApparatusChange={handleApparatusChange}
             suppressSave={sheetCovered}

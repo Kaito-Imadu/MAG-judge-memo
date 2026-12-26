@@ -53,8 +53,8 @@ src/
 ├── components/
 │   ├── JudgeSheet.tsx    # メイン採点コンポーネント（2層Canvas + ツールバー + ScoreInputBar）
 │   ├── ScoreInputBar.tsx # Canvas下部の薄型2段デジタルスコア入力バー
-│   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキー（開いたまま欄を移動できる）
-│   ├── NDItemPanel.tsx   # テンキー横の ND 項目（ゆか・つり輪・跳馬）
+│   ├── ScoreNumpad.tsx   # セルタップ時の専用テンキー（押した欄だけを入力する）
+│   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
@@ -69,6 +69,7 @@ src/
 ├── hooks/
 │   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
+│   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
 │   └── useThemeColor.ts  # 画面ごとに theme-color meta（iOS ステータスバー色）を切替
@@ -201,7 +202,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 3. タッチターゲット 44px 以上（競技中の素早い操作）
 4. 配色は既定で白。設定「端末に合わせる」のときだけ `<html data-theme="dark">` でダーク（`dark:` は `@custom-variant` で data-theme に対応）。採点用紙は常に白地
 5. Apple Pencil のパームリジェクション対応（`pointerType` で pen/touch を分離）
-6. 数値入力は `ScoreNumpad`（`<dialog>` の専用テンキー）でセルタップ → ポップアップ。押すたびに値を反映し、「閉じる」/背景タップで終了。E と D は小数第1位まで入ると次の空欄へ自動で進む（設定でオフ可）。既存値がある欄は最初の入力で置き換え。「.」キーあり（決定点は 1 の後に「.」で1点台、数字で10点台）
+6. 数値入力は `ScoreNumpad`（`<dialog>` の専用テンキー）でセルタップ → ポップアップ。押すたびに値を反映し、「閉じる」/背景タップで終了。1回に入力するのは押した欄だけで、次の欄へ自動で進めたり、テンキーに他の欄を並べたりしない（利用者の希望）。既存値がある欄は最初の入力で置き換え。「.」キーあり（決定点は 1 の後に「.」で1点台、数字で10点台）
 
 ## カラーテーマ（`src/index.css` @theme）
 - Primary: `#1B4F72`（ダークブルー）
