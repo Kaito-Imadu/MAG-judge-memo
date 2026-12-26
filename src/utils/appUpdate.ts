@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { registerSW } from 'virtual:pwa-register';
+import { isSplitOpen } from './splitView';
 
 // 新しい版は裏で取得しておき、ホーム画面にいるときだけ切り替える。
 // 採点中に切り替えると画面が再読み込みされ、ストップウォッチと書いたばかりの線が消えるため。
@@ -12,6 +13,8 @@ const listeners = new Set<() => void>();
 let activate: ((reloadPage?: boolean) => Promise<void>) | undefined;
 
 const isHome = () => {
+  // 2画面表示の間は親の URL がホームのままなので、採点中とみなす
+  if (isSplitOpen()) return false;
   const path = window.location.hash.replace(/^#/, '').split('?')[0];
   return path === '' || path === '/';
 };

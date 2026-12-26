@@ -4,12 +4,14 @@ import { db } from '../db/database';
 import type { Session, MemoRecord } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
+import SheetGate from '../components/SheetGate';
 import MissingSession from '../components/MissingSession';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
+import { blockedByOtherPane } from '../utils/splitView';
 
 // サムネイル描画用定数
 const THUMB_W = 240;
@@ -135,6 +137,7 @@ export default function IndividualPage() {
   };
 
   const deletePage = (page: number) => {
+    if (sessionId && blockedByOtherPane(sessionId)) return;
     if (!sessionId || totalPages <= 1 || !window.confirm(`${apparatus} の #${page} を削除しますか？`)) return;
     return run(async () => {
       const { removal, records } = await removeMemoPage({ sessionId, apparatus }, page);
@@ -149,7 +152,7 @@ export default function IndividualPage() {
   };
 
   const undoDeletePage = () => {
-    if (!sessionId || !deletedPage || deletedPage.apparatus !== apparatus) return;
+    if (!sessionId || !deletedPage || deletedPage.apparatus !== apparatus || blockedByOtherPane(sessionId)) return;
     return run(async () => {
       const { records } = await restoreMemoPage({ sessionId, apparatus }, deletedPage);
       setPageRecords(records);
@@ -212,24 +215,26 @@ export default function IndividualPage() {
   return (
     <div className="relative h-full" inert={busy}>
       <div className="h-full" inert={sheetCovered}>
-        <JudgeSheet
-          key={`${recordId}:${sheetRevision}`}
-          ref={sheetRef}
-          apparatus={apparatus}
-          eJudgeCount={session.eJudgeCount}
-          recordId={recordId}
-          sessionId={sessionId}
-          sessionName={session.name}
-          mode="individual"
-          athleteName=""
-          pageNumber={currentPage}
-          showApparatusTabs={true}
-          toolbarExtra={pageNav}
-          onBack={openPageList}
-          onHome={() => navigate('/')}
-          onApparatusChange={handleApparatusChange}
-          suppressSave={sheetCovered}
-        />
+        <SheetGate recordId={recordId} onOpenList={openPageList} onHome={() => navigate('/')}>
+          <JudgeSheet
+            key={`${recordId}:${sheetRevision}`}
+            ref={sheetRef}
+            apparatus={apparatus}
+            eJudgeCount={session.eJudgeCount}
+            recordId={recordId}
+            sessionId={sessionId}
+            sessionName={session.name}
+            mode="individual"
+            athleteName=""
+            pageNumber={currentPage}
+            showApparatusTabs={true}
+            toolbarExtra={pageNav}
+            onBack={openPageList}
+            onHome={() => navigate('/')}
+            onApparatusChange={handleApparatusChange}
+            suppressSave={sheetCovered}
+          />
+        </SheetGate>
       </div>
 
       {/* サムネイル付きページ一覧パネル */}

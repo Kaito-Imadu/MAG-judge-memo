@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { db } from '../db/database';
 import type { Rotation, Session } from '../db/database';
+import { blockedByOtherPane } from '../utils/splitView';
 
 interface Props {
   session: Session;
@@ -37,7 +38,7 @@ export default function AddRotationModal({ session, startAfterPage, onClose, onC
   const canCreate = count >= MIN_ATHLETES && count <= MAX_ATHLETES && (!isTeam || teamName.trim().length > 0);
 
   const handleCreate = async () => {
-    if (!canCreate || submitting) return;
+    if (!canCreate || submitting || blockedByOtherPane(session.id)) return;
     if (count > MAX_ATHLETES) {
       setError(`選手は最大 ${MAX_ATHLETES} 名までです`);
       return;

@@ -4,6 +4,7 @@ import { db } from '../db/database';
 import type { Session, MemoRecord, Rotation } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
+import SheetGate from '../components/SheetGate';
 import SheetThumbnail from '../components/SheetThumbnail';
 import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
@@ -14,6 +15,7 @@ import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
+import { blockedByOtherPane } from '../utils/splitView';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 
 // サムネイル描画用定数（内部解像度。表示は列幅にフィット）
@@ -179,16 +181,19 @@ export default function CompetitionPage() {
     return applyPages(await db.transaction('r', db.memoRecords, db.rotations, () => readSessionPages(sessionId)));
   };
 
-  const openPageList = () => run(async () => {
+  const syncPages = async () => {
     const records = await refreshRecords();
     setTotalPages(prev => Math.max(prev, records.at(-1)?.pageNumber ?? 1));
+  };
+
+  const openPageList = () => run(async () => {
+    await syncPages();
     setPageListQuery('');
     setShowPageList(true);
   });
 
   const openAddRotation = () => run(async () => {
-    const records = await refreshRecords();
-    setTotalPages(prev => Math.max(prev, records.at(-1)?.pageNumber ?? 1));
+    await syncPages();
     setShowPageList(false);
     setShowAddRotation(true);
   });
@@ -210,6 +215,7 @@ export default function CompetitionPage() {
   };
 
   const deletePage = (page: number) => {
+    if (sessionId && blockedByOtherPane(sessionId)) return;
     if (!sessionId || totalPages <= 1 || !window.confirm('このページのメモも含めて削除しますか？')) return;
     return run(async () => {
       const result = await removeMemoPage({ sessionId }, page);
@@ -222,7 +228,7 @@ export default function CompetitionPage() {
   };
 
   const undoDeletePage = () => {
-    if (!sessionId || !deletedPage) return;
+    if (!sessionId || !deletedPage || blockedByOtherPane(sessionId)) return;
     return run(async () => {
       applyPages(await restoreMemoPage({ sessionId }, deletedPage));
       setTotalPages(prev => prev + 1);
@@ -343,26 +349,28 @@ export default function CompetitionPage() {
   return (
     <div className="relative h-full" inert={busy}>
       <div className="h-full" inert={sheetCovered}>
-        <JudgeSheet
-          key={`${recordId}:${sheetRevision}`}
-          ref={sheetRef}
-          apparatus={session.apparatus}
-          eJudgeCount={session.eJudgeCount}
-          recordId={recordId}
-          sessionId={sessionId}
-          sessionName={session.name}
-          mode="competition"
-          athleteName=""
-          pageNumber={currentPage}
-          showApparatusTabs={false}
-          toolbarExtra={pageNav}
-          onBack={openPageList}
-          onHome={() => navigate('/')}
-          digitalAthleteName={digitalNameDraft}
-          headerOverlay={headerOverlay}
-          suppressSave={sheetCovered}
-          rotationId={currentRotation?.id}
-        />
+        <SheetGate recordId={recordId} onEnter={syncPages} onOpenList={openPageList} onHome={() => navigate('/')}>
+          <JudgeSheet
+            key={`${recordId}:${sheetRevision}`}
+            ref={sheetRef}
+            apparatus={session.apparatus}
+            eJudgeCount={session.eJudgeCount}
+            recordId={recordId}
+            sessionId={sessionId}
+            sessionName={session.name}
+            mode="competition"
+            athleteName=""
+            pageNumber={currentPage}
+            showApparatusTabs={false}
+            toolbarExtra={pageNav}
+            onBack={openPageList}
+            onHome={() => navigate('/')}
+            digitalAthleteName={digitalNameDraft}
+            headerOverlay={headerOverlay}
+            suppressSave={sheetCovered}
+            rotationId={currentRotation?.id}
+          />
+        </SheetGate>
       </div>
 
       {showRanking && (

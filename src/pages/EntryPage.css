@@ -54,6 +54,8 @@
   font-weight: 800;
 }
 .memo-brand h1 span { font-weight: 500; letter-spacing: -.06em; }
+.memo-mast-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.memo-split i { width: 18px; height: 14px; border: 1.6px solid; border-radius: 3px; background: linear-gradient(currentColor, currentColor) center / 1.6px 100% no-repeat; }
 .memo-settings {
   display: flex; align-items: center; gap: 6px; z-index: 1;
   min-height: 44px; padding-inline: 14px; border: 1px solid rgb(255 255 255 / 22%);
@@ -63,7 +65,7 @@
 .memo-settings span { font: 19px/1 system-ui, sans-serif; }
 .memo-rings {
   position: absolute; z-index: -1; pointer-events: none;
-  top: 0; bottom: 0; right: 15%; width: 180px; overflow: hidden;
+  top: 0; bottom: 0; right: 245px; width: 180px; overflow: hidden;
   background-image: radial-gradient(circle, rgb(255 255 255 / 22%) 1px, transparent 1.4px);
   background-size: 12px 12px;
   mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
@@ -78,7 +80,7 @@
   width: 36px; height: 41px; border-radius: 50%;
   border: 2px solid rgb(255 255 255 / 60%);
 }
-.memo-main { padding-block: 26px max(24px, env(safe-area-inset-bottom)); }
+.memo-main { padding-block: 26px max(24px, var(--app-bottom-inset)); }
 .memo-section { margin-bottom: 27px; }
 .memo-section h2 { margin: 0; font-size: clamp(18px, 2vw, 23px); line-height: 1.4; font-weight: 750; }
 .memo-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
@@ -180,7 +182,7 @@
 .memo-version span { opacity: .5; }
 .memo-dialog {
   --dialog-top: max(16px, var(--app-top-inset));
-  --dialog-bottom: max(16px, env(safe-area-inset-bottom));
+  --dialog-bottom: max(16px, var(--app-bottom-inset));
   inset: var(--dialog-top) 0 var(--dialog-bottom);
   width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - var(--dialog-top) - var(--dialog-bottom));
   overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; margin: auto; padding: 0;
@@ -223,6 +225,10 @@
 }
 :root[data-theme="dark"] .memo-mode { --symbol: #7cc0ec; --swatch: #22384d; }
 :root[data-theme="dark"] .memo-dialog { color-scheme: dark; }
+/* 2画面表示では幅が狭く、ボタンと重なる */
+:root[data-pane] .memo-rings { display: none; }
+/* iPhone の幅では2つ並べても使えない */
+@media (max-width: 700px) { .memo-split { display: none; } }
 @media (max-width: 650px) {
   .memo-mast-inner, .memo-main { padding-inline: max(18px, env(safe-area-inset-left)) max(18px, env(safe-area-inset-right)); }
   .memo-mast-inner { padding-block: 12px 24px; }

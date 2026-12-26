@@ -10,6 +10,7 @@ import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
 import { applyAppUpdate, useAppUpdateReady } from '../utils/appUpdate';
 import { requestPersistence } from '../utils/backup';
+import { blockedByOtherPane, closePane, isPane, reportPaneHome, setSplitOpen } from '../utils/splitView';
 import './EntryPage.css';
 
 type Mode = Session['mode'];
@@ -77,6 +78,12 @@ export default function EntryPage() {
     return () => window.clearTimeout(timer);
   }, [updateReady, idle]);
 
+  useEffect(() => {
+    if (!isPane || !idle) return;
+    reportPaneHome(true);
+    return () => reportPaneHome(false);
+  }, [idle]);
+
   const openCreate = (mode: Mode) => {
     // 「なし」を選べるのは個別モードだけ
     if (mode !== 'individual' && eJudgeCount === 0) setEJudgeCount(4);
@@ -114,6 +121,7 @@ export default function EntryPage() {
   };
 
   const deleteSession = async (session: Session) => {
+    if (blockedByOtherPane(session.id)) return;
     if (!window.confirm(`「${session.name}」と、このセッションの採点メモをすべて削除しますか？`)) return;
     try {
       await db.transaction('rw', db.sessions, db.memoRecords, db.rotations, async () => {
@@ -155,9 +163,20 @@ export default function EntryPage() {
             <p>男子体操の採点メモ</p>
             <h1>MAG <span>Judge Memo</span></h1>
           </div>
-          <button className="memo-settings" onClick={() => setShowSettings(true)}>
-            <span aria-hidden="true">⚙</span> 設定
-          </button>
+          <div className="memo-mast-actions">
+            {isPane ? (
+              <button className="memo-settings" onClick={closePane}>
+                <span aria-hidden="true">×</span> この画面を閉じる
+              </button>
+            ) : (
+              <button className="memo-settings memo-split" onClick={() => setSplitOpen(true)}>
+                <i aria-hidden="true" /> 2画面で開く
+              </button>
+            )}
+            <button className="memo-settings" onClick={() => setShowSettings(true)}>
+              <span aria-hidden="true">⚙</span> 設定
+            </button>
+          </div>
         </div>
       </header>
 

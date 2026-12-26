@@ -17,6 +17,7 @@ import MissingSession from '../components/MissingSession';
 import { formatScore, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { hasMemoContent } from '../utils/memoContent';
 import { moveTrialAthlete, renameTrialAthlete } from '../utils/trialAthletes';
+import { blockedByOtherPane } from '../utils/splitView';
 
 export default function TrialPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -82,7 +83,7 @@ export default function TrialPage() {
   };
 
   const removeAthlete = async (name: string) => {
-    if (!session) return;
+    if (!session || blockedByOtherPane(session.id)) return;
     const scored = scoredCountOf(name);
     const warning = scored > 0 ? `\n記録済みの ${scored} 種目の採点メモも消え、元に戻せません。` : '';
     if (!window.confirm(`「${name}」を削除しますか？${warning}`)) return;
@@ -106,7 +107,7 @@ export default function TrialPage() {
     const { from: name, draft } = renaming;
     const next = draft.trim();
     setRenaming(null);
-    if (!next || next === name) return;
+    if (!next || next === name || blockedByOtherPane(session.id)) return;
     if (!await renameTrialAthlete(session.id, name, next)) {
       window.alert(`「${next}」はすでに登録されています。`);
       return;

@@ -4,8 +4,11 @@ import TrialPage from './pages/TrialPage';
 import TrialJudgePage from './pages/TrialJudgePage';
 import CompetitionPage from './pages/CompetitionPage';
 import IndividualPage from './pages/IndividualPage';
+import SplitView from './components/SplitView';
+import { useSplitOpen } from './utils/splitView';
 
 export default function App() {
+  if (useSplitOpen()) return <SplitView />;
   return (
     <HashRouter>
       <Routes>

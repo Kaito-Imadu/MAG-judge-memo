@@ -22,7 +22,11 @@
    */
   --app-top-extra: 24px;
   --app-top-inset: calc(env(safe-area-inset-top, 0px) + var(--app-top-extra));
+  --app-bottom-inset: env(safe-area-inset-bottom, 0px);
 }
+
+/* 2画面表示の子。端の余白は親の .split-view が取る */
+:root[data-pane] { --app-top-inset: 0px; --app-bottom-inset: 0px; }
 
 /*
  * 画面全体を覆うオーバーレイの内側余白。
@@ -53,7 +57,7 @@ html, body, #root {
 
 .score-strip {
   box-shadow: 0 -2px 8px rgb(26 48 71 / 7%);
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: var(--app-bottom-inset);
 }
 
 .score-cell { font-variant-numeric: tabular-nums; }
@@ -70,7 +74,7 @@ html, body, #root {
 
 .score-pad {
   --pad-top: max(3dvh, var(--app-top-inset));
-  --pad-bottom: max(3dvh, env(safe-area-inset-bottom));
+  --pad-bottom: max(3dvh, var(--app-bottom-inset));
   inset-block: var(--pad-top) var(--pad-bottom);
   max-height: calc(100dvh - var(--pad-top) - var(--pad-bottom));
 }
@@ -145,4 +149,34 @@ html, body, #root {
 
 @media (pointer: coarse) {
   .sheet-toolbar button { min-height: 44px; min-width: 44px; }
+}
+
+/* 2画面表示。縦向きでは上下に並べる */
+.split-view {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  border-top: var(--app-top-inset) solid var(--color-primary);
+  padding-bottom: var(--app-bottom-inset);
+  background: #fff;
+}
+:root[data-theme="dark"] .split-view { background: #030712; }
+.split-panes { display: flex; flex: 1; min-height: 0; }
+.split-panes iframe { flex: 1 1 0; min-width: 0; min-height: 0; border: 0; }
+.split-panes iframe:first-child { flex-grow: var(--split); }
+.split-panes iframe:nth-child(2) { flex-grow: calc(1 - var(--split)); order: 2; }
+.split-divider {
+  display: grid;
+  flex: 0 0 16px;
+  order: 1;
+  place-items: center;
+  background: var(--color-primary);
+  cursor: col-resize;
+  touch-action: none;
+}
+.split-divider::after { content: ""; width: 4px; height: 44px; border-radius: 2px; background: rgb(255 255 255 / 70%); }
+@media (orientation: portrait) {
+  .split-panes { flex-direction: column; }
+  .split-divider { cursor: row-resize; }
+  .split-divider::after { width: 44px; height: 4px; }
 }

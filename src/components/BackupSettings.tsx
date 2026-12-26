@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { exportBackup, findExisting, readBackup, restoreBackup, type Backup } from '../utils/backup';
+import { blockedByOtherPane } from '../utils/splitView';
 
 const buttonClass = 'min-h-11 grow basis-0 rounded-lg border border-slate-300 px-3 text-sm font-bold text-slate-700 ' +
   'hover:border-accent hover:text-accent disabled:opacity-40 dark:border-slate-600 dark:text-gray-200';
@@ -35,6 +36,7 @@ export default function BackupSettings() {
 
   const handleRestore = (replace: boolean) => run(async () => {
     if (!pending) return;
+    if (replace && pending.backup.sessions.some(session => blockedByOtherPane(session.id))) return;
     const count = await restoreBackup(pending.backup, replace);
     setPending(null);
     setMessage(`${count} 件のセッションを読み込みました。`);
