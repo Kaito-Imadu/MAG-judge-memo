@@ -240,3 +240,4 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 - 日本語UIテキストはハードコード可（i18n不要）
 - コミット規約: `feat:` / `fix:` / `refactor:` / `style:` / `docs:` / `chore:`
 - **バージョン更新**: 変更をmergeするたびに `package.json` の `version` を更新すること。規模に応じてメジャー/マイナー/パッチを判断（新機能=マイナー、バグ修正=パッチ）
+- **更新履歴とタグ**: 版を上げたら `CHANGELOG.md` の先頭に、利用者から見た変更点を書く。main に入れたら、そのコミットに `v2.31.0` の形の注釈付きタグを付けて push する
