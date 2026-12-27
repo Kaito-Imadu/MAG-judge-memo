@@ -9,6 +9,7 @@ import SettingsModal from '../components/SettingsModal';
 import { version } from '../../package.json';
 import { useThemeColor } from '../hooks/useThemeColor';
 import { applyAppUpdate, checkForUpdate, useAppUpdateReady, useUpdateCheck, type UpdateStatus } from '../utils/appUpdate';
+import { discardClip, readClip } from '../utils/sheetClipboard';
 import { markVersionSeen, unseenNotes } from '../utils/releaseNotes';
 import { requestPersistence } from '../utils/backup';
 import { blockedByOtherPane, closePane, isPane, reportPaneHome, setSplitOpen } from '../utils/splitView';
@@ -54,6 +55,7 @@ export default function EntryPage() {
   const navigate = useNavigate();
   useThemeColor('home');
   const sessions = useLiveQuery(() => db.sessions.orderBy('date').reverse().toArray(), []);
+  const clip = useLiveQuery(readClip);
   const [lastSessionId] = useState(() => {
     try { return localStorage.getItem(LAST_SESSION_KEY); } catch { return null; }
   });
@@ -228,6 +230,14 @@ export default function EntryPage() {
               ))}
             </div>
             <button onClick={closeNotes}>閉じる</button>
+          </section>
+        )}
+        {clip?.cut && (
+          <section className="memo-clip" aria-label="切り取り中の採点">
+            <p><strong>{clip.label}を切り取り中です。</strong>移したいセッションを開き、採点画面の「⋮」から貼り付けてください。</p>
+            <button onClick={() => {
+              if (window.confirm(`切り取った${clip.label}を捨てますか？ 元に戻せません。`)) void discardClip();
+            }}>捨てる</button>
           </section>
         )}
         {latest && (

@@ -14,8 +14,10 @@ import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, format
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetHistory } from '../hooks/useSheetHistory';
-import { useSheetRemoval } from '../hooks/useSheetRemoval';
-import RemovalNotice from '../components/RemovalNotice';
+import { useSheetNotice } from '../hooks/useSheetNotice';
+import { useSheetClipboard } from '../hooks/useSheetClipboard';
+import SheetNotice from '../components/SheetNotice';
+import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
 import { trialRecordId } from '../utils/trialAthletes';
@@ -99,7 +101,8 @@ export default function TrialJudgePage() {
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
   const [listQuery, setListQuery] = useState('');
   const { sheetRef, busy, run } = useSheetPageAction();
-  const { removing, notice, remove, closeNotice } = useSheetRemoval();
+  const { removing, notice, notify, remove, closeNotice } = useSheetNotice();
+  const { clip, arriving, pasteRevision, copy, cut, paste, undoPaste } = useSheetClipboard({ run, notify, remove, closeNotice });
   const [deletedRecord, setDeletedRecord] = useState<MemoRecord | null>(null);
   // 削除や取り消しのあと、同じ用紙を読み込み直す
   const [sheetRevision, setSheetRevision] = useState(0);
@@ -160,19 +163,30 @@ export default function TrialJudgePage() {
   const deleteSheet = () => {
     const label = `「${athleteName}」の ${currentApparatus}`;
     if (!window.confirm(`${label}の採点を削除しますか？`)) return;
-    return run(() => remove(`${label}の採点を削除しました`, async () => {
-      const record = await db.memoRecords.get(recordId);
-      await db.memoRecords.delete(recordId);
-      setDeletedRecord(record ?? null);
-      setSheetRevision(v => v + 1);
-    }));
+    return run(() => remove(`${label}の採点を削除しました`, removeRecord));
   };
+
+  const removeRecord = async () => {
+    const record = await db.memoRecords.get(recordId);
+    await db.memoRecords.delete(recordId);
+    setDeletedRecord(record ?? null);
+    setSheetRevision(v => v + 1);
+  };
+
+  const thisSheet = { recordId, name: athleteName, label: sheetLabel(athleteName, currentApparatus, 0) };
+  const pasteHere = () => paste({
+    id: recordId, sessionId, athleteName, apparatus: currentApparatus, pageNumber: 0, strokes: [], updatedAt: new Date(),
+  }, session.eJudgeCount, {
+    open: () => {},
+    undone: () => navigate(`/trial/${sessionId}/judge/${encodeURIComponent(athleteName)}/${currentApparatus}`, { replace: true }),
+  });
 
   const undoDelete = () => run(async () => {
     if (deletedRecord) {
       const current = await db.memoRecords.get(deletedRecord.id);
       if (hasMemoContent(current) && !window.confirm('削除した後に書いた内容は消えます。元の記録に戻しますか？')) return;
       await db.memoRecords.put(deletedRecord);
+      await releaseCut(deletedRecord);
       navigate(`/trial/${sessionId}/judge/${encodeURIComponent(deletedRecord.athleteName)}/${deletedRecord.apparatus}`, { replace: true });
       setDeletedRecord(null);
       setSheetRevision(v => v + 1);
@@ -240,10 +254,10 @@ export default function TrialJudgePage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={showListPanel || showRanking}>
+      <div className={`h-full ${removing ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={showListPanel || showRanking}>
         <SheetGate recordId={recordId} onOpenList={openListPanel} onHome={() => navigate('/')}>
           <JudgeSheet
-            key={sheetRevision}
+            key={`${sheetRevision}:${pasteRevision}`}
             ref={sheetRef}
             apparatus={currentApparatus}
             eJudgeCount={session.eJudgeCount}
@@ -259,13 +273,15 @@ export default function TrialJudgePage() {
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
+            clipboard={{ clip, onCopy: () => copy(thisSheet), onCut: () => cut(thisSheet, removeRecord), onPasteHere: pasteHere }}
             suppressSave={removing}
             onHome={() => navigate('/')}
             toolbarExtra={toolbarExtra}
           />
         </SheetGate>
       </div>
-      <RemovalNotice notice={showListPanel || showRanking ? null : notice} onUndo={undoDelete} onClose={closeNotice} />
+      <SheetNotice notice={showListPanel || showRanking ? null : notice}
+        onUndo={{ removed: undoDelete, pasted: undoPaste }} onClose={closeNotice} />
 
       {showListPanel && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center overlay-inset"

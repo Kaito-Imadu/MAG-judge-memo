@@ -52,6 +52,15 @@ export interface MemoRecord {
   updatedAt: Date;
 }
 
+// コピー・切り取りした採点用紙の控え（1枚だけ）
+export interface SheetClip {
+  id: string;
+  record: MemoRecord;
+  name: string;    // 選手名。無ければ空
+  label: string;   // 画面に出す呼び名
+  cut: boolean;    // 切り取ったまま、まだ貼り付けていない（ここにしか残っていない）
+}
+
 // 旧テーブル用（後方互換）
 export interface SheetSave {
   key: string;
@@ -64,6 +73,7 @@ const db = new Dexie('MAGJudgeDB') as Dexie & {
   memoRecords: EntityTable<MemoRecord, 'id'>;
   sheets: EntityTable<SheetSave, 'key'>;
   rotations: EntityTable<Rotation, 'id'>;
+  clipboard: EntityTable<SheetClip, 'id'>;
 };
 
 db.version(1).stores({
@@ -103,5 +113,8 @@ db.version(5).stores({
   memoRecords: 'id, sessionId, apparatus, [sessionId+apparatus], [sessionId+pageNumber]',
   rotations: 'id, sessionId, [sessionId+order]',
 });
+
+// v6: コピー・切り取りした採点用紙の控え（ほかのテーブルは v5 のまま）
+db.version(6).stores({ clipboard: 'id' });
 
 export { db };
