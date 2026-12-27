@@ -57,6 +57,8 @@ src/
 │   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
+│   ├── SheetSelection.tsx # 一覧で複数の用紙を選ぶときの印・ボタン・下の操作欄
+│   ├── PasteTeamModal.tsx # 大会モードで貼り付けるとき、入れる団体を選ぶ
 │   ├── SheetNotice.tsx   # 削除・切り取り・コピー・貼り付け直後の知らせ（取り消す）
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
@@ -72,6 +74,8 @@ src/
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
 │   ├── useSheetNotice.ts # 採点画面の下に出す知らせと、用紙が消える動き
 │   ├── useSheetClipboard.ts # 用紙のコピー・切り取り・貼り付け（3モード共通）
+│   ├── useTrialSheets.ts # 試技会モードの用紙の削除・切り取り・取り消し（名簿の画面と採点画面）
+│   ├── useSheetSelection.ts # 一覧で選んだ用紙
 │   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
@@ -86,7 +90,8 @@ src/
 └── utils/
     ├── scoreCalc.ts      # E決定 / 決定点 の計算ロジック
     ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
-    ├── sheetClipboard.ts # 用紙の控え（clipboard テーブルに1枚）と、貼り付け先に合わせた変換
+    ├── sheetClipboard.ts # 用紙の控え（clipboard テーブルに1回ぶん、複数枚）
+    ├── sheetPaste.ts     # 貼り付け先ごとの記録・ローテ・名簿の組み立てと、保存・取り消し
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
@@ -104,7 +109,7 @@ src/
     ├── exportStats.ts / charts.ts / stats.ts # 統計グラフの描画と集計
 ```
 
-## DB スキーマ (Dexie v6)
+## DB スキーマ (Dexie v7)
 ```typescript
 sessions: 'id, date, mode'
 // Session: { id, name, date, mode('trial'|'competition'|'individual'),
@@ -134,8 +139,8 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 //   createdAt: Date,
 // }
 
-clipboard: 'id'  // v6 新規。コピー・切り取りした用紙の控え（1枚だけ。バックアップには含めない）
-// SheetClip: { id, record: MemoRecord, name, label, cut }  // cut: 切り取ったまま未貼り付け。ここにしか残っていない
+clipboard: 'id'  // v6 新規。コピー・切り取りした用紙の控え（1回ぶん。バックアップには含めない）
+// SheetClip: { id, items: { record: MemoRecord, name, label }[], label, cut }  // cut: 切り取ったまま未貼り付け。ここにしか残っていない
 
 // DigitalScores: {
 //   d?, e: (number|undefined)[], nd?,

@@ -234,7 +234,7 @@ export default function EntryPage() {
         )}
         {clip?.cut && (
           <section className="memo-clip" aria-label="切り取り中の採点">
-            <p><strong>{clip.label}を切り取り中です。</strong>移したいセッションを開き、採点画面の「⋮」から貼り付けてください。</p>
+            <p><strong>{clip.label}を切り取り中です。</strong>移したいセッションを開き、採点画面の「⋮」か一覧から貼り付けてください。</p>
             <button onClick={() => {
               if (window.confirm(`切り取った${clip.label}を捨てますか？ 元に戻せません。`)) void discardClip();
             }}>捨てる</button>

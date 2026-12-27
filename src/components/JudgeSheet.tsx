@@ -58,7 +58,9 @@ interface Props {
     onCopy: () => void;
     onCut: () => void;
     onPasteHere: () => void;
-    onPasteAsNewPage?: () => void;
+    // まとめて貼り付ける。貼り付け先はモードごとに違う
+    onPasteAll?: () => void;
+    pasteAllLabel?: string;
   };
   onApparatusChange?: (apparatus: Apparatus) => void;
   // 大会モード用デジタル選手名（親が管理。JudgeSheet は保存にのみ使う）
@@ -1828,9 +1830,13 @@ export default function JudgeSheet({
                   <p className="max-w-[260px] truncate border-t border-gray-200 px-3 pt-2 text-xs font-bold text-gray-500 dark:border-gray-700 dark:text-gray-400">
                     {clipboard.clip.cut ? '切り取り中' : 'コピー中'}: {clipboard.clip.label}
                   </p>
-                  <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteHere(); }} className={menuItemClass}>この画面に貼り付け</button>
-                  {clipboard.onPasteAsNewPage && (
-                    <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteAsNewPage?.(); }} className={menuItemClass}>新しいページに貼り付け</button>
+                  {clipboard.clip.items.length === 1 && (
+                    <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteHere(); }} className={menuItemClass}>この画面に貼り付け</button>
+                  )}
+                  {clipboard.onPasteAll && (
+                    <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteAll?.(); }} className={menuItemClass}>
+                      {clipboard.pasteAllLabel}{clipboard.clip.items.length > 1 && `（${clipboard.clip.items.length}枚）`}
+                    </button>
                   )}
                 </>
               )}

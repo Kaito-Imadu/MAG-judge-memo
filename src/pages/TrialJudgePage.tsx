@@ -2,6 +2,11 @@ import { useState, useMemo } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router-dom';
 import { db } from '../db/database';
 import type { MemoRecord } from '../db/database';
+import { useSheetSelection, type SelectionMark } from '../hooks/useSheetSelection';
+import { useTrialSheets, trialSheet, trialSheetsOf } from '../hooks/useTrialSheets';
+import { SelectMark, SelectionBar, SelectionHeaderButtons } from '../components/SheetSelection';
+import { planPasteHere, planTrialSheets } from '../utils/sheetPaste';
+import { blockedByOtherPane } from '../utils/splitView';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
@@ -14,10 +19,7 @@ import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, format
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetHistory } from '../hooks/useSheetHistory';
-import { useSheetNotice } from '../hooks/useSheetNotice';
-import { useSheetClipboard } from '../hooks/useSheetClipboard';
 import SheetNotice from '../components/SheetNotice';
-import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { hasMemoContent } from '../utils/memoContent';
 import { trialRecordId } from '../utils/trialAthletes';
@@ -25,12 +27,13 @@ import { trialRecordId } from '../utils/trialAthletes';
 const THUMB_W = 420;
 const THUMB_H = 252;
 
-function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick, rank }: {
+function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, mark, onClick, rank }: {
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   athleteName: string;
   eJudgeCount: number;
   isActive: boolean;
+  mark?: SelectionMark; // 選択中だけ
   onClick: () => void;
   rank?: number;
 }) {
@@ -49,7 +52,7 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick
           ? 'border-accent bg-accent/5 shadow-md'
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
-      <button onClick={onClick} className="w-full active:scale-95 relative">
+      <button onClick={onClick} disabled={mark === 'disabled'} aria-pressed={mark && mark === 'on'} className="w-full active:scale-95 relative">
         <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="trial" athleteName={athleteName}
           width={THUMB_W} height={THUMB_H} />
         {rank !== undefined && (
@@ -63,6 +66,7 @@ function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, onClick
             {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}位`}
           </span>
         )}
+        <SelectMark mark={mark} />
       </button>
       <div className="flex items-center gap-1 w-full px-1 mt-1">
         <button onClick={onClick}
@@ -101,11 +105,13 @@ export default function TrialJudgePage() {
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
   const [listQuery, setListQuery] = useState('');
   const { sheetRef, busy, run } = useSheetPageAction();
-  const { removing, notice, notify, remove, closeNotice } = useSheetNotice();
-  const { clip, arriving, pasteRevision, copy, cut, paste, undoPaste } = useSheetClipboard({ run, notify, remove, closeNotice });
-  const [deletedRecord, setDeletedRecord] = useState<MemoRecord | null>(null);
-  // 削除や取り消しのあと、同じ用紙を読み込み直す
-  const [sheetRevision, setSheetRevision] = useState(0);
+  const {
+    removing, dropping, notice, remove, closeNotice, clip, arriving, pasteRevision, copy, cut, paste, undoPaste,
+    sheetRevision, removeRecords, undoRemove,
+  } = useTrialSheets(run);
+  const selection = useSheetSelection();
+  // 貼り付けで名簿に足した選手。session に反映される前でも開けるようにする
+  const [addedAthletes, setAddedAthletes] = useState<string[]>([]);
   const data = useSessionScores(showListPanel ? sessionId : undefined);
 
   const athleteName = athlete ?? '';
@@ -139,7 +145,7 @@ export default function TrialJudgePage() {
   if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId || !sessionId) return null;
   // 一覧に無い選手や種目のまま採点すると、どこからも開けない記録ができてしまう
-  if (!APPARATUS_MAP[currentApparatus] || !session.athletes.includes(athleteName)) {
+  if (!APPARATUS_MAP[currentApparatus] || !(session.athletes.includes(athleteName) || addedAthletes.includes(athleteName))) {
     return <Navigate to={`/trial/${sessionId}`} replace />;
   }
 
@@ -163,36 +169,38 @@ export default function TrialJudgePage() {
   const deleteSheet = () => {
     const label = `「${athleteName}」の ${currentApparatus}`;
     if (!window.confirm(`${label}の採点を削除しますか？`)) return;
-    return run(() => remove(`${label}の採点を削除しました`, removeRecord));
+    return run(() => remove(`${label}の採点を削除しました`, () => removeRecords([recordId])));
   };
 
-  const removeRecord = async () => {
-    const record = await db.memoRecords.get(recordId);
-    await db.memoRecords.delete(recordId);
-    setDeletedRecord(record ?? null);
-    setSheetRevision(v => v + 1);
+  const open = (sheet: Pick<MemoRecord, 'athleteName' | 'apparatus'>) =>
+    navigate(`/trial/${sessionId}/judge/${encodeURIComponent(sheet.athleteName)}/${sheet.apparatus}`, { replace: true });
+  const reopenCurrent = () => open({ athleteName, apparatus: currentApparatus });
+
+  const thisSheet = trialSheet(sessionId, athleteName, currentApparatus);
+  const pasteHere = () => paste(sessionId, held => planPasteHere(session, held, {
+    id: recordId, sessionId, athleteName, apparatus: currentApparatus, pageNumber: 0,
+  }), { open: () => {}, undone: reopenCurrent });
+  const pasteAll = () => {
+    if (blockedByOtherPane(sessionId)) return;
+    return paste(sessionId, held => planTrialSheets(session, held), {
+      open: ({ records, athletes }) => {
+        setAddedAthletes(athletes);
+        setShowListPanel(false);
+        if (records.length > 0) open(records[0]);
+      },
+      undone: reopenCurrent,
+    });
   };
 
-  const thisSheet = { recordId, name: athleteName, label: sheetLabel(athleteName, currentApparatus, 0) };
-  const pasteHere = () => paste({
-    id: recordId, sessionId, athleteName, apparatus: currentApparatus, pageNumber: 0, strokes: [], updatedAt: new Date(),
-  }, session.eJudgeCount, {
-    open: () => {},
-    undone: () => navigate(`/trial/${sessionId}/judge/${encodeURIComponent(athleteName)}/${currentApparatus}`, { replace: true }),
-  });
-
-  const undoDelete = () => run(async () => {
-    if (deletedRecord) {
-      const current = await db.memoRecords.get(deletedRecord.id);
-      if (hasMemoContent(current) && !window.confirm('削除した後に書いた内容は消えます。元の記録に戻しますか？')) return;
-      await db.memoRecords.put(deletedRecord);
-      await releaseCut(deletedRecord);
-      navigate(`/trial/${sessionId}/judge/${encodeURIComponent(deletedRecord.athleteName)}/${deletedRecord.apparatus}`, { replace: true });
-      setDeletedRecord(null);
-      setSheetRevision(v => v + 1);
-    }
-    closeNotice();
-  });
+  // 一覧での選択。種目を切り替えても選んだままにできる
+  const selectableIds = new Set((data?.scored ?? []).filter(e => hasMemoContent(e.record)).map(e => e.record.id));
+  const selectedSheets = trialSheetsOf(sessionId, session.athletes).filter(sheet => selection.has(sheet.recordId));
+  const leaveList = () => setShowListPanel(false);
+  const cutSelected = () => {
+    if (blockedByOtherPane(sessionId)) return;
+    const ids = selectedSheets.map(sheet => sheet.recordId);
+    return cut(selectedSheets, () => removeRecords(ids), { animate: ids.includes(recordId), leaveList });
+  };
 
   // 種目はそのままに、登録順で前後の選手へ移動する。
   // 名前変更などで一覧に無い選手を開いている場合は -1 になり、前後とも無効。
@@ -209,6 +217,7 @@ export default function TrialJudgePage() {
   const openListPanel = () => run(() => {
     setListApparatus(currentApparatus);
     setListQuery('');
+    selection.stop();
     setShowListPanel(true);
   });
 
@@ -254,7 +263,7 @@ export default function TrialJudgePage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${removing ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={showListPanel || showRanking}>
+      <div className={`h-full ${dropping ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={showListPanel || showRanking}>
         <SheetGate recordId={recordId} onOpenList={openListPanel} onHome={() => navigate('/')}>
           <JudgeSheet
             key={`${sheetRevision}:${pasteRevision}`}
@@ -273,7 +282,10 @@ export default function TrialJudgePage() {
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
-            clipboard={{ clip, onCopy: () => copy(thisSheet), onCut: () => cut(thisSheet, removeRecord), onPasteHere: pasteHere }}
+            clipboard={{
+              clip, onCopy: () => copy([thisSheet]), onCut: () => cut([thisSheet], () => removeRecords([recordId]), { animate: true }),
+              onPasteHere: pasteHere, onPasteAll: pasteAll, pasteAllLabel: '元の選手名で貼り付け',
+            }}
             suppressSave={removing}
             onHome={() => navigate('/')}
             toolbarExtra={toolbarExtra}
@@ -281,7 +293,7 @@ export default function TrialJudgePage() {
         </SheetGate>
       </div>
       <SheetNotice notice={showListPanel || showRanking ? null : notice}
-        onUndo={{ removed: undoDelete, pasted: undoPaste }} onClose={closeNotice} />
+        onUndo={{ removed: () => undoRemove(open), pasted: undoPaste }} onClose={closeNotice} />
 
       {showListPanel && (
         <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center overlay-inset"
@@ -317,6 +329,7 @@ export default function TrialJudgePage() {
                   クリア
                 </button>
               )}
+              <SelectionHeaderButtons selection={selection} clip={clip} canSelect={selectableIds.size > 0} onPaste={pasteAll} />
               <button onClick={() => { setShowListPanel(false); setShowRanking(true); }}
                 className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold min-h-[36px]
                            bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600
@@ -347,6 +360,7 @@ export default function TrialJudgePage() {
                   style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
                   {visibleListRows.map(r => {
                     const isActive = r.item.name === athleteName && listApparatus === currentApparatus;
+                    const id = trialRecordId(sessionId, r.item.name, listApparatus);
                     return (
                       <ThumbCard
                         key={r.item.name}
@@ -356,13 +370,20 @@ export default function TrialJudgePage() {
                         eJudgeCount={session.eJudgeCount}
                         isActive={isActive}
                         rank={r.rank}
-                        onClick={() => jumpTo(r.item.name, listApparatus)}
+                        mark={selection.mark(id, selectableIds.has(id))}
+                        onClick={() => {
+                          if (!selection.selecting) void jumpTo(r.item.name, listApparatus);
+                          else if (selectableIds.has(id)) selection.toggle(id);
+                        }}
                       />
                     );
                   })}
                 </div>
               )}
             </div>
+            <SelectionBar selection={selection}
+              visibleIds={visibleListRows.map(r => trialRecordId(sessionId, r.item.name, listApparatus)).filter(id => selectableIds.has(id))}
+              onCopy={() => copy(selectedSheets, leaveList)} onCut={cutSelected} />
           </div>
         </div>
       )}

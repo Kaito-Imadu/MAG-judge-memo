@@ -98,7 +98,7 @@ async function shiftRecords(scope: PageScope, page: number, direction: -1 | 1) {
   return records.find(r => r.pageNumber === page);
 }
 
-export async function removeMemoPage(scope: PageScope, page: number) {
+async function removeMemoPage(scope: PageScope, page: number) {
   return db.transaction('rw', db.memoRecords, db.rotations, async () => {
     const rotations = scope.apparatus ? [] : await alignRosters(scope.sessionId);
     const record = await shiftRecords(scope, page, -1);
@@ -120,7 +120,7 @@ export async function removeMemoPage(scope: PageScope, page: number) {
 
 // removeMemoPage のちょうど逆操作。削除後に編集されたページも、最新の内容を保ったまま元の番号へ送る。
 // 名簿の修復は削除時に済んでいるので、ここで再判定はしない（判定が変わると取り消しがずれるため）。
-export async function restoreMemoPage(scope: PageScope, removal: PageRemoval) {
+async function restoreMemoPage(scope: PageScope, removal: PageRemoval) {
   return db.transaction('rw', db.memoRecords, db.rotations, async () => {
     const { page, record, rosterSlot } = removal;
     const rotations = scope.apparatus ? [] : (await readSessionPages(scope.sessionId)).rotations;
@@ -142,6 +142,25 @@ export async function restoreMemoPage(scope: PageScope, removal: PageRemoval) {
         await db.rotations.add(rotation);
       }
     }
+    return readSessionPages(scope.sessionId);
+  });
+}
+
+/** 複数のページをまとめて削除する。後ろから消すので、page は元の番号のまま使える */
+export async function removeMemoPages(scope: PageScope, pages: number[]) {
+  return db.transaction('rw', db.memoRecords, db.rotations, async () => {
+    const removals: PageRemoval[] = [];
+    for (const page of [...pages].sort((a, b) => b - a)) {
+      removals.push((await removeMemoPage(scope, page)).removal);
+    }
+    return { removals, ...await readSessionPages(scope.sessionId) };
+  });
+}
+
+/** removeMemoPages の逆操作。消した順の逆に戻す */
+export async function restoreMemoPages(scope: PageScope, removals: PageRemoval[]) {
+  return db.transaction('rw', db.memoRecords, db.rotations, async () => {
+    for (const removal of [...removals].reverse()) await restoreMemoPage(scope, removal);
     return readSessionPages(scope.sessionId);
   });
 }

@@ -12,6 +12,10 @@ import {
 import { shareFiles } from '../utils/share';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
 import { useThemeColor } from '../hooks/useThemeColor';
+import { useSheetPageAction } from '../hooks/useSheetPageAction';
+import { useTrialSheets, trialSheetsOf } from '../hooks/useTrialSheets';
+import SheetNotice from '../components/SheetNotice';
+import { planTrialSheets } from '../utils/sheetPaste';
 import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
 import { formatScore, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
@@ -45,6 +49,8 @@ export default function TrialPage() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [showRanking, setShowRanking] = useState(false);
   const sessionScores = useSessionScores(sessionId);
+  const { busy, run } = useSheetPageAction();
+  const { notice, closeNotice, clip, copy, cut, paste, undoPaste, removeRecords, undoRemove } = useTrialSheets(run);
 
   const addAthlete = async () => {
     if (!session || !newAthlete.trim()) return;
@@ -171,6 +177,20 @@ export default function TrialPage() {
     }
   };
 
+  // チェックした選手の、採点のある種目をまとめて移す。選手は名簿に残る
+  const checkedSheets = () => trialSheetsOf(sessionId!, checkedTargets)
+    .filter(sheet => sessionScores?.scored.some(e => e.record.id === sheet.recordId && hasMemoContent(e.record)));
+  const uncheckAll = () => setCheckedAthletes(new Set());
+  const cutChecked = () => {
+    if (blockedByOtherPane(sessionId!)) return;
+    const sheets = checkedSheets();
+    return cut(sheets, () => removeRecords(sheets.map(sheet => sheet.recordId)), { animate: false, leaveList: uncheckAll });
+  };
+  const pasteSheets = () => {
+    if (!session || blockedByOtherPane(session.id)) return;
+    return paste(session.id, held => planTrialSheets(session, held), { open: () => {}, undone: () => {} });
+  };
+
   const handleExport = async () => {
     if (!selectedAthlete || !session || !sessionId) return;
     if (selectedScoredCount === 0) {
@@ -247,7 +267,7 @@ export default function TrialPage() {
     checkableAthletes.length > 0 && validCheckedCount === checkableAthletes.length;
 
   return (
-    <div className="h-full flex flex-col overflow-hidden bg-bg-light text-slate-900 dark:bg-bg-dark dark:text-slate-100">
+    <div inert={busy} className="relative h-full flex flex-col overflow-hidden bg-bg-light text-slate-900 dark:bg-bg-dark dark:text-slate-100">
       <header
         className="bg-primary text-white px-2 sm:px-4 pb-2.5 flex items-center gap-1 sm:gap-3 shrink-0"
         style={{ paddingTop: 'max(var(--app-top-inset), 0.625rem)' }}
@@ -334,6 +354,15 @@ export default function TrialPage() {
             </div>
           )}
 
+          {clip && (
+            <div className="p-2 border-b border-gray-200 dark:border-gray-700">
+              <button onClick={pasteSheets} title={`${clip.label}を貼り付け`}
+                className="w-full min-h-[44px] rounded border border-accent text-accent dark:text-sky-300 text-sm font-bold">
+                用紙を貼り付け（{clip.items.length}枚）
+              </button>
+            </div>
+          )}
+
           {/* 一括共有ツールバー（採点済みがいる場合のみ） */}
           {checkableAthletes.length > 0 && (
             <div className="px-3 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/40 flex items-center gap-2">
@@ -369,11 +398,11 @@ export default function TrialPage() {
                   <label
                     className={`pl-1 pr-2 min-h-[44px] flex items-center ${checkable ? 'cursor-pointer' : 'cursor-not-allowed opacity-30'}`}
                     onClick={e => e.stopPropagation()}
-                    title={checkable ? '一括共有に含める' : '採点済み種目がないため選択不可'}
+                    title={checkable ? '共有・コピー・切り取りの対象にする' : '採点済み種目がないため選択不可'}
                   >
                     <input
                       type="checkbox"
-                      aria-label={`${name}を一括共有に含める`}
+                      aria-label={`${name}を選ぶ`}
                       disabled={!checkable}
                       checked={checkable && checked}
                       onChange={() => checkable && toggleCheck(name)}
@@ -428,6 +457,12 @@ export default function TrialPage() {
                     : '作成中...')
                   : `選択中を一括共有 (${validCheckedCount}名)`}
               </button>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button onClick={() => copy(checkedSheets(), uncheckAll)}
+                  className="min-h-[44px] rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm font-bold">コピー</button>
+                <button onClick={cutChecked}
+                  className="min-h-[44px] rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm font-bold">切り取り</button>
+              </div>
               {bulkExporting && bulkProgress && (
                 <p className="text-xs text-gray-500 mt-1 truncate" title={bulkProgress.name}>
                   {bulkProgress.name}
@@ -544,6 +579,8 @@ export default function TrialPage() {
           )}
         </main>
       </div>
+
+      <SheetNotice notice={showRanking ? null : notice} onUndo={{ removed: () => undoRemove(), pasted: undoPaste }} onClose={closeNotice} />
 
       {showRanking && sessionId && (
         <RankingModal
