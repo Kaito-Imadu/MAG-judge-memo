@@ -17,9 +17,12 @@ import SheetNotice from '../components/SheetNotice';
 import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { planIndividualPages, planPasteHere } from '../utils/sheetPaste';
 import { useSheetSelection, type SelectionMark } from '../hooks/useSheetSelection';
+import SheetListScreen, { ApparatusToggle } from '../components/SheetListScreen';
+import { APPARATUS_MAP } from '../constants/apparatus';
 import { SelectMark, SelectionBar, SelectionHeaderButtons } from '../components/SheetSelection';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
+import { sessionCaption } from '../utils/sessionCaption';
 
 // サムネイル描画用定数
 const THUMB_W = 240;
@@ -30,17 +33,18 @@ interface AppPageState {
   totalPages: number;
 }
 
-function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, mark, onClick, onDelete }: {
+function ThumbCard({ page, rec, apparatus, eJudgeCount, isActive, focused, mark, onClick, onDelete }: {
   page: number;
   rec: MemoRecord | undefined;
   apparatus: Apparatus;
   eJudgeCount: number;
   isActive: boolean;
+  focused: boolean; // 貼り付けた直後などに、見える位置へ動かす
   mark?: SelectionMark; // 選択中だけ
   onClick: () => void;
   onDelete: () => void;
 }) {
-  const cardRef = useScrollToActive(isActive);
+  const cardRef = useScrollToActive(isActive, focused);
   return (
     <div ref={cardRef}
       className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border-2 transition-all
@@ -94,8 +98,9 @@ export default function IndividualPage() {
   const [pageStateByApp, setPageStateByApp] = useState<Partial<Record<Apparatus, AppPageState>>>({});
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
-  const [deletedPage, setDeletedPage] = useState<{ removals: PageRemoval[]; total: number; apparatus: Apparatus } | null>(null);
+  const [deletedPage, setDeletedPage] = useState<{ removals: PageRemoval[]; total: number; current: number; apparatus: Apparatus } | null>(null);
   const selection = useSheetSelection();
+  const [focusedPage, setFocusedPage] = useState<number | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
   const { removing, dropping, notice, notify, remove, closeNotice } = useSheetNotice();
@@ -152,6 +157,7 @@ export default function IndividualPage() {
   const openPageList = () => run(async () => {
     await refreshRecords();
     selection.stop();
+    setFocusedPage(null);
     setShowPageList(true);
   });
 
@@ -172,7 +178,7 @@ export default function IndividualPage() {
     // すべて消したときは、白紙の1ページ目になる
     const count = Math.max(1, totalPages - pages.length);
     setPageRecords(records);
-    setDeletedPage({ removals, total: totalPages, apparatus });
+    setDeletedPage({ removals, total: totalPages, current: currentPage, apparatus });
     updateAppState(apparatus, {
       totalPages: count,
       currentPage: Math.min(currentPage - pages.filter(page => page < currentPage).length, count),
@@ -189,15 +195,17 @@ export default function IndividualPage() {
 
   const undoDeletePage = () => {
     if (!sessionId || !deletedPage || deletedPage.apparatus !== apparatus || blockedByOtherPane(sessionId)) return;
+    selection.stop();
     return run(async () => {
-      const { removals, total } = deletedPage;
+      const { removals, total, current } = deletedPage;
       const { records } = await restoreMemoPages({ sessionId, apparatus }, removals);
       await releaseCut(removals.map(r => r.record));
       setPageRecords(records);
       updateAppState(apparatus, {
         // すべて消した後の白紙は、何も書いていなければ数えない
         totalPages: Math.max(total, totalPages === 1 ? 1 : totalPages + removals.length, ...records.filter(r => r.apparatus === apparatus).map(r => r.pageNumber)),
-        currentPage: Math.min(...removals.map(r => r.page)),
+        // 一覧で取り消したときは、採点していたページのままにする
+        currentPage: showPageList ? current : Math.min(...removals.map(r => r.page)),
       });
       closeNotice();
       setDeletedPage(null);
@@ -228,10 +236,9 @@ export default function IndividualPage() {
   const pageId = (page: number) => `individual:${sessionId}:${apparatus}:${page}`;
   const sheetAt = (page: number) => ({ recordId: pageId(page), name: '', label: sheetLabel('', apparatus, page) });
   const selectedPages = Array.from({ length: totalPages }, (_, i) => i + 1).filter(page => selection.has(pageId(page)));
-  const leaveList = () => setShowPageList(false);
-  const cutPages = (pages: number[], leave?: () => void) => {
+  const cutPages = (pages: number[], onHeld?: () => void) => {
     if (blockedByOtherPane(sessionId)) return;
-    return cut(pages.map(sheetAt), () => removePages(pages), { animate: pages.includes(currentPage), leaveList: leave });
+    return cut(pages.map(sheetAt), () => removePages(pages), onHeld);
   };
   const pasteHere = () => paste(sessionId, held => planPasteHere(session, held, {
     id: recordId, sessionId, athleteName: '', apparatus, pageNumber: currentPage,
@@ -255,22 +262,26 @@ export default function IndividualPage() {
     }, {
       open: async ({ records }) => {
         await refreshRecords();
-        // 種目ごとに、貼り付けた最初のページを開いておく
+        // 種目ごとに、貼り付けた最初のページを開いておく。一覧から貼り付けたときは、採点中のページを変えない
         for (const r of [...records].reverse()) {
           const last = Math.max(...records.filter(x => x.apparatus === r.apparatus).map(x => x.pageNumber));
-          updateAppState(r.apparatus, { currentPage: r.pageNumber, totalPages: last });
+          updateAppState(r.apparatus, { totalPages: last, ...(!showPageList && { currentPage: r.pageNumber }) });
         }
         setApparatus(records[0].apparatus);
         setDeletedPage(null);
-        setShowPageList(false);
+        setFocusedPage(records[0].pageNumber);
       },
       undone: async () => {
         await refreshRecords();
         setPageStateByApp(pageStateByApp);
         setApparatus(apparatus);
+        setFocusedPage(null);
       },
     });
   };
+
+  // 取り消すとページ番号が変わるので、選びかけの選択は解く
+  const undoPasted = () => { selection.stop(); void undoPaste(); };
 
   const recsForApp = pageRecords.filter(r => r.apparatus === apparatus);
 
@@ -302,11 +313,9 @@ export default function IndividualPage() {
     </>
   );
 
-  const sheetCovered = showPageList;
-
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${dropping ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={sheetCovered}>
+      <div className={`h-full ${dropping ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={showPageList}>
         <SheetGate recordId={recordId} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
             key={`${recordId}:${sheetRevision}:${pasteRevision}`}
@@ -316,6 +325,7 @@ export default function IndividualPage() {
             recordId={recordId}
             sessionId={sessionId}
             sessionName={session.name}
+            sessionCaption={sessionCaption(session)}
             mode="individual"
             athleteName=""
             pageNumber={currentPage}
@@ -330,77 +340,66 @@ export default function IndividualPage() {
             }}
             onHome={() => navigate('/')}
             onApparatusChange={handleApparatusChange}
-            suppressSave={sheetCovered || removing}
+            suppressSave={showPageList || removing}
           />
         </SheetGate>
       </div>
       <SheetNotice
-        notice={sheetCovered || (notice?.kind === 'removed' && deletedPage?.apparatus !== apparatus) ? null : notice}
-        onUndo={{ removed: undoDeletePage, pasted: undoPaste }} onClose={closeNotice} />
+        notice={notice?.kind === 'removed' && deletedPage?.apparatus !== apparatus ? null : notice}
+        onUndo={{ removed: undoDeletePage, pasted: undoPasted }} onClose={closeNotice} />
 
-      {/* サムネイル付きページ一覧パネル */}
       {showPageList && (
-        <div className="absolute inset-0 z-50 flex overlay-inset">
-          <div className="absolute inset-0 bg-black/40" onClick={() => setShowPageList(false)} />
-
-          <div className="relative m-auto w-[90vw] max-w-[900px] max-h-full bg-white dark:bg-gray-800
-                          rounded-xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-4 py-2 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-1 shrink-0">
-              <h3 className="font-bold text-gray-700 dark:text-gray-300">
-                {apparatus} のページ一覧
-              </h3>
-              <div className="flex items-center gap-2">
-                <SelectionHeaderButtons selection={selection} clip={clip}
-                  canSelect={recsForApp.some(hasMemoContent)} onPaste={pasteAsNewPages} />
-                {!selection.selecting && <>
-                <button onClick={addPage}
-                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm">
-                  + ページ追加
+        <SheetListScreen title={`ページ一覧 ${APPARATUS_MAP[apparatus].name}`} caption={sessionCaption(session)}
+          onBack={() => setShowPageList(false)} onHome={() => navigate('/')}
+          controls={
+            <>
+              {!selection.selecting && <ApparatusToggle value={apparatus} onChange={a => { setFocusedPage(null); handleApparatusChange(a); }} />}
+              <SelectionHeaderButtons selection={selection} clip={clip}
+                canSelect={recsForApp.some(hasMemoContent)} onPaste={pasteAsNewPages} />
+              {!selection.selecting && <>
+              <button onClick={addPage}
+                className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm">
+                + ページ追加
+              </button>
+              {deletedPage?.apparatus === apparatus && notice?.kind !== 'removed' && (
+                <button onClick={undoDeletePage}
+                  className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
+                             dark:bg-amber-900/30 dark:text-amber-300">
+                  削除・切り取りを戻す
                 </button>
-                {deletedPage?.apparatus === apparatus && (
-                  <button onClick={undoDeletePage}
-                    className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
-                               dark:bg-amber-900/30 dark:text-amber-300">
-                    削除を取り消し
-                  </button>
-                )}
-                </>}
-                <button onClick={() => setShowPageList(false)}
-                  className="text-gray-400 hover:text-gray-600 text-xl min-w-[44px] min-h-[44px] flex items-center justify-center">
-                  ×
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3">
-              <div className="grid gap-2"
-                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
-                {/* 上が最新（高いページ番号が上）になるよう逆順 */}
-                {Array.from({ length: totalPages }, (_, i) => totalPages - i).map(page => {
-                  const rec = recsForApp.find(r => r.pageNumber === page);
-                  return (
-                    <ThumbCard
-                      key={page}
-                      page={page}
-                      rec={rec}
-                      apparatus={apparatus}
-                      eJudgeCount={session.eJudgeCount}
-                      isActive={page === currentPage}
-                      mark={selection.mark(pageId(page), hasMemoContent(rec))}
-                      onClick={() => {
-                        if (!selection.selecting) jumpToPage(page);
-                        else if (hasMemoContent(rec)) selection.toggle(pageId(page));
-                      }}
-                      onDelete={() => deletePage(page)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
+              )}
+              </>}
+            </>
+          }
+          footer={
             <SelectionBar selection={selection} visibleIds={recsForApp.filter(hasMemoContent).map(r => r.id)}
-              onCopy={() => copy(selectedPages.map(sheetAt), leaveList)} onCut={() => cutPages(selectedPages, leaveList)} />
+              onCopy={() => copy(selectedPages.map(sheetAt), selection.stop)} onCut={() => cutPages(selectedPages, selection.stop)} />
+          }>
+          <div className="grid gap-2"
+            style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
+            {/* 上が最新（高いページ番号が上）になるよう逆順 */}
+            {Array.from({ length: totalPages }, (_, i) => totalPages - i).map(page => {
+              const rec = recsForApp.find(r => r.pageNumber === page);
+              return (
+                <ThumbCard
+                  key={page}
+                  page={page}
+                  rec={rec}
+                  apparatus={apparatus}
+                  eJudgeCount={session.eJudgeCount}
+                  isActive={page === currentPage}
+                  focused={page === focusedPage}
+                  mark={selection.mark(pageId(page), hasMemoContent(rec))}
+                  onClick={() => {
+                    if (!selection.selecting) jumpToPage(page);
+                    else if (hasMemoContent(rec)) selection.toggle(pageId(page));
+                  }}
+                  onDelete={() => deletePage(page)}
+                />
+              );
+            })}
           </div>
-        </div>
+        </SheetListScreen>
       )}
     </div>
   );

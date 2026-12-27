@@ -71,6 +71,8 @@ interface Props {
   suppressSave?: boolean;
   // 共有PNG用のセッション名（省略時は sessionId を使用）
   sessionName?: string;
+  // 用紙の右上に小さく出す、どのセッションかの表示
+  sessionCaption?: string;
   // 大会モードのローテーション紐付け（保存時に保持する）
   rotationId?: string;
   // ホームボタンのカスタムハンドラ。未指定なら navigate('/')。
@@ -398,6 +400,7 @@ export default function JudgeSheet({
   headerOverlay,
   suppressSave = false,
   sessionName,
+  sessionCaption,
   rotationId,
 }: Props) {
   useWakeLock();
@@ -1906,15 +1909,16 @@ export default function JudgeSheet({
               ? `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${ERASER_WIDTH * 2}' height='${ERASER_WIDTH * 2}'%3E%3Ccircle cx='${ERASER_WIDTH}' cy='${ERASER_WIDTH}' r='${ERASER_WIDTH - 1}' fill='none' stroke='%23E74C3C' stroke-width='2'/%3E%3C/svg%3E") ${ERASER_WIDTH} ${ERASER_WIDTH}, crosshair`
               : 'crosshair',
           }} />
-        {/* ヘッダー領域オーバーレイ（番号・選手名の直接入力） */}
-        {headerOverlay && (
-          <div
-            className="absolute left-0 right-0 top-0 flex items-center pointer-events-none"
-            style={{ height: LABEL_H }}
-          >
-            <div className="flex-1 pointer-events-auto">{headerOverlay}</div>
-          </div>
-        )}
+        {/* ヘッダー領域オーバーレイ（選手名の直接入力と、どのセッションか） */}
+        <div
+          className="absolute left-0 right-0 top-0 flex items-center justify-end pointer-events-none"
+          style={{ height: LABEL_H }}
+        >
+          {headerOverlay && <div className="min-w-0 flex-1 pointer-events-auto">{headerOverlay}</div>}
+          {sessionCaption && (
+            <span className="sheet-session max-w-[35%] shrink-0 truncate px-3 text-xs text-gray-500">{sessionCaption}</span>
+          )}
+        </div>
       </div>
 
       {/* デジタルスコア入力バー（Canvas下部、薄め2段） */}

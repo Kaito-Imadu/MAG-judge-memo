@@ -184,7 +184,7 @@ export default function TrialPage() {
   const cutChecked = () => {
     if (blockedByOtherPane(sessionId!)) return;
     const sheets = checkedSheets();
-    return cut(sheets, () => removeRecords(sheets.map(sheet => sheet.recordId)), { animate: false, leaveList: uncheckAll });
+    return cut(sheets, () => removeRecords(sheets.map(sheet => sheet.recordId)), uncheckAll);
   };
   const pasteSheets = () => {
     if (!session || blockedByOtherPane(session.id)) return;

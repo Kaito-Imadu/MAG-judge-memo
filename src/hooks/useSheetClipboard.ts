@@ -18,13 +18,6 @@ interface PasteResult {
   undone: () => void | Promise<unknown>;
 }
 
-interface CutOptions {
-  // 開いている用紙も含むとき、消える動きを見せる
-  animate: boolean;
-  // 一覧で選んだとき、一覧を閉じる。名前だけの用紙も選べる
-  leaveList?: () => void;
-}
-
 type Options = Pick<ReturnType<typeof useSheetNotice>, 'notify' | 'remove' | 'closeNotice'> &
   Pick<ReturnType<typeof useSheetPageAction>, 'run'>;
 
@@ -49,20 +42,21 @@ export function useSheetClipboard({ run, notify, remove, closeNotice }: Options)
     return holdClip(items, cut);
   };
 
-  const copy = (sheets: SheetRef[], leaveList?: () => void) => run(async () => {
-    const held = await hold(sheets, false, !!leaveList);
+  // onHeld は一覧で選んだときに渡し、選択を解く。一覧では名前だけの用紙も選べる
+  const copy = (sheets: SheetRef[], onHeld?: () => void) => run(async () => {
+    const held = await hold(sheets, false, !!onHeld);
     if (!held) return;
-    leaveList?.();
+    onHeld?.();
     notify(`${held.label}をコピーしました。移した先の「⋮」か一覧から貼り付けられます`, 'info');
   });
 
-  const cut = (sheets: SheetRef[], removeSheets: () => Promise<void>, { animate, leaveList }: CutOptions) => run(async () => {
-    const held = await hold(sheets, true, !!leaveList);
+  const cut = (sheets: SheetRef[], removeSheets: () => Promise<void>, onHeld?: () => void) => run(async () => {
+    const held = await hold(sheets, true, !!onHeld);
     if (!held) return;
+    onHeld?.();
     try {
-      const removal = remove(`${held.label}を切り取りました。移した先の「⋮」か一覧から貼り付けられます`, removeSheets, animate);
-      leaveList?.();
-      await removal;
+      // 用紙が落ちて消える動きは、採点画面から切り取ったときだけ
+      await remove(`${held.label}を切り取りました。移した先の「⋮」か一覧から貼り付けられます`, removeSheets, !onHeld);
     } catch (error) {
       await markClipCut(false); // 元の用紙は残っている
       throw error;
