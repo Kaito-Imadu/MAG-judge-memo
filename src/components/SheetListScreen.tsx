@@ -48,15 +48,16 @@ interface ToggleProps<T extends string> {
   options: { value: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
+  disabled?: boolean;
 }
 
 /** 一覧の並べ替えなど、1つを選ぶボタンの並び */
-export function ListToggle<T extends string>({ label, options, value, onChange }: ToggleProps<T>) {
+export function ListToggle<T extends string>({ label, options, value, onChange, disabled }: ToggleProps<T>) {
   return (
     <div role="group" aria-label={label} className="flex shrink-0 overflow-hidden rounded-lg border border-gray-300 dark:border-gray-600">
       {options.map(option => (
-        <button key={option.value} onClick={() => onChange(option.value)} aria-pressed={option.value === value}
-          className={`min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold ${
+        <button key={option.value} onClick={() => onChange(option.value)} disabled={disabled} aria-pressed={option.value === value}
+          className={`min-h-[44px] min-w-[44px] px-2.5 text-xs font-bold disabled:opacity-50 ${
             option.value === value ? 'bg-accent text-white' : 'bg-white text-gray-600 dark:bg-gray-700 dark:text-gray-300'}`}>
           {option.label}
         </button>
@@ -67,5 +68,5 @@ export function ListToggle<T extends string>({ label, options, value, onChange }
 
 const APPARATUS_OPTIONS = APPARATUS_LIST.map(a => ({ value: a.code, label: a.code }));
 
-export const ApparatusToggle = (props: { value: Apparatus; onChange: (apparatus: Apparatus) => void }) =>
+export const ApparatusToggle = (props: { value: Apparatus; onChange: (apparatus: Apparatus) => void; disabled?: boolean }) =>
   <ListToggle label="種目" options={APPARATUS_OPTIONS} {...props} />;

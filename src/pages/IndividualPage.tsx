@@ -353,7 +353,8 @@ export default function IndividualPage() {
           onBack={() => setShowPageList(false)} onHome={() => navigate('/')}
           controls={
             <>
-              {!selection.selecting && <ApparatusToggle value={apparatus} onChange={a => { setFocusedPage(null); handleApparatusChange(a); }} />}
+              <ApparatusToggle value={apparatus} disabled={selection.selecting}
+                onChange={a => { setFocusedPage(null); handleApparatusChange(a); }} />
               <SelectionHeaderButtons selection={selection} clip={clip}
                 canSelect={recsForApp.some(hasMemoContent)} onPaste={pasteAsNewPages} />
               {!selection.selecting && <>

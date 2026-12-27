@@ -23,7 +23,10 @@ interface HeaderProps {
 
 /** 一覧の見出しに置く「選択」と「貼り付け」 */
 export function SelectionHeaderButtons({ selection, clip, canSelect, onPaste }: HeaderProps) {
-  if (selection.selecting) return null;
+  // 解除も「選択」と同じ場所に出す
+  if (selection.selecting) {
+    return <button onClick={selection.stop} className="min-h-[44px] shrink-0 whitespace-nowrap rounded-lg bg-accent px-3 text-sm font-bold text-white">✓ 選択を解除</button>;
+  }
   return (
     <>
       <button onClick={selection.start} disabled={!canSelect} className={buttonClass}>選択</button>
@@ -54,7 +57,6 @@ export function SelectionBar({ selection, visibleIds, onCopy, onCut }: BarProps)
       <div className="ml-auto flex gap-2">
         <button onClick={onCopy} disabled={selection.count === 0} className={buttonClass}>コピー</button>
         <button onClick={onCut} disabled={selection.count === 0} className={buttonClass}>切り取り</button>
-        <button onClick={selection.stop} className={buttonClass}>やめる</button>
       </div>
     </div>
   );

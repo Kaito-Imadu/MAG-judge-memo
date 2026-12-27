@@ -65,7 +65,7 @@ src/
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
 │   ├── AddRotationModal.tsx # 大会モードのローテ一括登録（選手名+団体トグル）
-│   ├── EditRotationModal.tsx # ローテ編集（追加・削除・並べ替え・移入・団体名）
+│   ├── EditRosterModal.tsx # 大会モードの全選手の編集（ローテをまたぐ並べ替え・追加・削除・改名・団体名）
 │   ├── SettingsModal.tsx # 全体設定モーダル
 │   ├── BackupSettings.tsx # 設定内のバックアップ欄
 │   ├── NoticeScreen.tsx  # 白い画面の代わりに出す案内（main.tsx のエラー時にも使う）
@@ -77,6 +77,7 @@ src/
 │   ├── useSheetClipboard.ts # 用紙のコピー・切り取り・貼り付け（3モード共通）
 │   ├── useTrialSheets.ts # 試技会モードの用紙の削除・切り取り・取り消し（名簿の画面と採点画面）
 │   ├── useSheetSelection.ts # 一覧で選んだ用紙
+│   ├── useDragSort.ts    # つまみでの並べ替え（端での自動スクロールつき）
 │   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
@@ -91,6 +92,7 @@ src/
 └── utils/
     ├── scoreCalc.ts      # E決定 / 決定点 の計算ロジック
     ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
+    ├── roster.ts         # 大会モードの全選手の並びの読み込みと、ページ番号の振り直し
     ├── sheetClipboard.ts # 用紙の控え（clipboard テーブルに1回ぶん、複数枚）
     ├── sheetPaste.ts     # 貼り付け先ごとの記録・ローテ・名簿の組み立てと、保存・取り消し
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
@@ -135,7 +137,7 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 // Rotation: {
 //   id, sessionId,
 //   order: number,                    // セッション内の追加順
-//   athletes: string[],               // 1〜10名
+//   athletes: string[],               // 一括登録は1〜10名。編集では上限なし
 //   teamName?: string,                // 団体登録ONのときのみ
 //   startPage: number,                // このローテの先頭ページ番号
 //   createdAt: Date,
@@ -196,7 +198,7 @@ clipboard: 'id'  // v6 新規。コピー・切り取りした用紙の控え（
 - **作成手段**:
   - `+ ローテ追加`: 改行区切りで複数名を一括入力 → N枚のメモページを自動生成
   - `+ 次の選手`: 最後のページでだけ出て、空ページを1枚追加（ローテ未登録扱い）。途中のページでは「次 選手名」になり、次へ進む
-- **編集**: ページ一覧パネルのローテーション見出しから `編集` ボタンで `EditRotationModal` を開き、選手の追加・削除・並べ替え・任意位置への挿入・リネーム・団体名変更・他ローテからの選手「移入」が可能。移入を含む保存時は全ローテーションのページ番号と startPage を再構築。既存ページの採点メモは originalIdx / sourceRecordId ベースで引き継がれる
+- **編集**: 一覧の `✎ 選手・順番を編集` で `EditRosterModal` を開く。全選手をページ順に1つの並びで出し、ローテは区切りの行で表す。選手は動かした先の区切りのローテに入る（人数の上限は設けない）。保存時に全ページの番号と `startPage` を振り直し、採点メモは選手と一緒に動く。選手のいなくなったローテは消える（`utils/roster.ts`）
 - **団体登録**: ローテ追加モーダル内のトグルでON。団体名をセットすると、そのローテのメンバーが団体ランキング集計対象になる
 - **団体スコア計算**: セッション作成時に「採用人数 N (1〜10)」か「団体なし」（`teamScoring` を持たない。団体の登録欄を出さない）を指定。各団体の **上位N人の決定点合計** （メトリック切替で D / E決定 / 平均 にも対応）
 - **同名団体**: 別ローテで同じ団体名（前後空白除く）を入れると、団体ランキングでは同一チームに合算される（メンバーを連結して上位N人を採用）
