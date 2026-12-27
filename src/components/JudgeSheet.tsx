@@ -6,7 +6,7 @@ import type { Apparatus, DigitalScores } from '../types';
 import { APPARATUS_LIST } from '../constants/apparatus';
 import { getNDChecklist } from '../constants/deductions';
 import { db } from '../db/database';
-import type { VaultView } from '../db/database';
+import type { SheetClip, VaultView } from '../db/database';
 import { drawSmoothStroke } from '../utils/renderSheet';
 import { loadJudgeSettings, updateJudgeSettings } from '../utils/settings';
 import ScoreInputBar from './ScoreInputBar';
@@ -52,6 +52,14 @@ interface Props {
   onHistoryForward?: () => void;
   // 「⋮」の「この採点画面を削除」
   onDelete?: () => void;
+  // 「⋮」のコピー・切り取り・貼り付け。clip は控えにある用紙
+  clipboard?: {
+    clip?: SheetClip;
+    onCopy: () => void;
+    onCut: () => void;
+    onPasteHere: () => void;
+    onPasteAsNewPage?: () => void;
+  };
   onApparatusChange?: (apparatus: Apparatus) => void;
   // 大会モード用デジタル選手名（親が管理。JudgeSheet は保存にのみ使う）
   digitalAthleteName?: string;
@@ -75,6 +83,7 @@ const COLORS = [
 // ツールバー右端の移動ボタン
 const navButtonClass = 'shrink-0 px-2.5 py-1 rounded-lg text-sm font-bold min-h-[44px] border border-gray-300 dark:border-gray-600 ' +
   'bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-30';
+const menuItemClass = 'flex items-center px-3 pl-9 py-2 text-sm text-left min-h-[44px] text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700';
 const ERASER_WIDTH = 14;              // 消しゴムツールのカーソル半径・ヒット判定
 const SAVE_DEBOUNCE = 500;
 // 書き続けている間も、最初の未保存の変更からこの時間が過ぎたら保存する
@@ -260,7 +269,8 @@ function ToolbarPopover({ anchor, open, onClose, children }: ToolbarPopoverProps
       <div className="fixed inset-0 z-[60]" onClick={onClose} />
       <div
         className="fixed z-[61] bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700"
-        style={{ top: pos.top, left: pos.left }}
+        // 2画面表示などで低い画面でも、下の項目まで届くようにする
+        style={{ top: pos.top, left: pos.left, maxHeight: `calc(100dvh - ${pos.top + 8}px)`, overflowY: 'auto' }}
         onClick={e => e.stopPropagation()}
       >
         {children}
@@ -379,6 +389,7 @@ export default function JudgeSheet({
   onHistoryBack,
   onHistoryForward,
   onDelete,
+  clipboard,
   onHome,
   onApparatusChange,
   digitalAthleteName,
@@ -1807,6 +1818,24 @@ export default function JudgeSheet({
             </svg>
             {sharing ? '生成中…' : 'この画面を共有'}
           </button>
+          {clipboard && (
+            <>
+              <div className="border-t border-gray-200 dark:border-gray-700 my-1" />
+              <button onClick={() => { setShowMoreMenu(false); clipboard.onCopy(); }} className={menuItemClass}>用紙をコピー</button>
+              <button onClick={() => { setShowMoreMenu(false); clipboard.onCut(); }} className={menuItemClass}>用紙を切り取り</button>
+              {clipboard.clip && (
+                <>
+                  <p className="max-w-[260px] truncate border-t border-gray-200 px-3 pt-2 text-xs font-bold text-gray-500 dark:border-gray-700 dark:text-gray-400">
+                    {clipboard.clip.cut ? '切り取り中' : 'コピー中'}: {clipboard.clip.label}
+                  </p>
+                  <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteHere(); }} className={menuItemClass}>この画面に貼り付け</button>
+                  {clipboard.onPasteAsNewPage && (
+                    <button onClick={() => { setShowMoreMenu(false); clipboard.onPasteAsNewPage?.(); }} className={menuItemClass}>新しいページに貼り付け</button>
+                  )}
+                </>
+              )}
+            </>
+          )}
           <div className="border-t border-gray-200 dark:border-gray-700 my-1" />
           {apparatus !== 'VT' && horizontalLines.current.length > 0 && (
             <button onClick={() => { removeLastHorizontalLine(); setShowMoreMenu(false); }}

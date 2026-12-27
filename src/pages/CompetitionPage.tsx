@@ -15,8 +15,10 @@ import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
 import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useSheetHistory } from '../hooks/useSheetHistory';
-import { useSheetRemoval } from '../hooks/useSheetRemoval';
-import RemovalNotice from '../components/RemovalNotice';
+import { useSheetNotice } from '../hooks/useSheetNotice';
+import { useSheetClipboard } from '../hooks/useSheetClipboard';
+import SheetNotice from '../components/SheetNotice';
+import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 import { useScrollToActive } from '../hooks/useScrollToActive';
@@ -119,7 +121,8 @@ export default function CompetitionPage() {
   const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
-  const { removing, notice, remove, closeNotice } = useSheetRemoval();
+  const { removing, notice, notify, remove, closeNotice } = useSheetNotice();
+  const { clip, arriving, pasteRevision, copy, cut, paste, undoPaste } = useSheetClipboard({ run, notify, remove, closeNotice });
   // ページ番号を振り直すと sheetRevision が変わり、履歴は最初からになる
   const history = useSheetHistory(session ? String(currentPage) : null, { resetKey: sheetRevision });
   const openVisited = (page: string) => run(() => setCurrentPage(Number(page)));
@@ -251,7 +254,11 @@ export default function CompetitionPage() {
   const undoDeletePage = () => {
     if (!sessionId || !deletedPage || blockedByOtherPane(sessionId)) return;
     return run(async () => {
-      const records = applyPages(await restoreMemoPage({ sessionId }, deletedPage));
+      const restored = await restoreMemoPage({ sessionId }, deletedPage);
+      await releaseCut(deletedPage.record);
+      // ここから setSheetRevision まで await を挟まない。選手名だけが先に変わると、
+      // 開いている用紙がその名前で自動保存され、戻した記録を上書きする
+      const records = applyPages(restored);
       // 最後の1枚を消した後の白紙は、何も書いていなければ数えない
       setTotalPages(prev => Math.max(deletedPage.page, records.at(-1)?.pageNumber ?? 1, prev === 1 ? 1 : prev + 1));
       closeNotice();
@@ -324,6 +331,44 @@ export default function CompetitionPage() {
     </div>
   );
 
+  const sheetName = digitalNameDraft.trim() || pageAthleteName(currentPage);
+  const thisSheet = { recordId, name: sheetName, label: sheetLabel(sheetName, session.apparatus, currentPage) };
+  const cutSheet = () => {
+    if (!blockedByOtherPane(sessionId)) return cut(thisSheet, () => removePage(currentPage));
+  };
+  const emptyRecord = (page: number): MemoRecord => ({
+    id: `comp:${sessionId}:${page}`, sessionId, athleteName: '', apparatus: session.apparatus!, pageNumber: page,
+    strokes: [], updatedAt: new Date(),
+  });
+  // 名簿の枠に貼るときは、その枠の選手名と所属を保つ
+  const pasteHere = () => paste(
+    { ...emptyRecord(currentPage), digitalAthleteName: sheetName || clip?.name, rotationId: currentRotation?.id },
+    session.eJudgeCount,
+    {
+      open: refreshRecords,
+      undone: async () => { await refreshRecords(); setCurrentPage(currentPage); },
+    },
+  );
+  const pasteAsNewPage = async () => {
+    if (blockedByOtherPane(sessionId)) return;
+    // まだ何も書いていないセッションでは、白紙の1ページ目に入れる
+    const page = totalPages === 1 && await db.memoRecords.where('sessionId').equals(sessionId).count() === 0
+      ? 1 : totalPages + 1;
+    return paste({ ...emptyRecord(page), digitalAthleteName: clip?.name }, session.eJudgeCount, {
+      open: async () => {
+        await refreshRecords();
+        setTotalPages(page);
+        setCurrentPage(page);
+        setDeletedPage(null);
+      },
+      undone: async () => {
+        await refreshRecords();
+        setTotalPages(totalPages);
+        setCurrentPage(currentPage);
+      },
+    });
+  };
+
   const nextPage = currentPage < totalPages ? currentPage + 1 : null;
   const nextName = nextPage && ((nameEdits[nextPage] ?? '').trim() || pageAthleteName(nextPage));
 
@@ -374,10 +419,10 @@ export default function CompetitionPage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={sheetCovered}>
+      <div className={`h-full ${removing ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={sheetCovered}>
         <SheetGate recordId={recordId} onEnter={syncPages} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
-            key={`${recordId}:${sheetRevision}`}
+            key={`${recordId}:${sheetRevision}:${pasteRevision}`}
             ref={sheetRef}
             apparatus={session.apparatus}
             eJudgeCount={session.eJudgeCount}
@@ -392,6 +437,7 @@ export default function CompetitionPage() {
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
+            clipboard={{ clip, onCopy: () => copy(thisSheet), onCut: cutSheet, onPasteHere: pasteHere, onPasteAsNewPage: pasteAsNewPage }}
             onHome={() => navigate('/')}
             digitalAthleteName={digitalNameDraft}
             headerOverlay={headerOverlay}
@@ -400,7 +446,8 @@ export default function CompetitionPage() {
           />
         </SheetGate>
       </div>
-      <RemovalNotice notice={sheetCovered ? null : notice} onUndo={undoDeletePage} onClose={closeNotice} />
+      <SheetNotice notice={sheetCovered ? null : notice}
+        onUndo={{ removed: undoDeletePage, pasted: undoPaste }} onClose={closeNotice} />
 
       {showRanking && (
         <RankingModal

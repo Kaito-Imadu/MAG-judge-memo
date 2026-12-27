@@ -11,8 +11,10 @@ import { hasMemoContent } from '../utils/memoContent';
 import { removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 import { useSheetHistory } from '../hooks/useSheetHistory';
-import { useSheetRemoval } from '../hooks/useSheetRemoval';
-import RemovalNotice from '../components/RemovalNotice';
+import { useSheetNotice } from '../hooks/useSheetNotice';
+import { useSheetClipboard } from '../hooks/useSheetClipboard';
+import SheetNotice from '../components/SheetNotice';
+import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 
@@ -88,7 +90,8 @@ export default function IndividualPage() {
   const [deletedPage, setDeletedPage] = useState<(PageRemoval & { apparatus: Apparatus }) | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
-  const { removing, notice, remove, closeNotice } = useSheetRemoval();
+  const { removing, notice, notify, remove, closeNotice } = useSheetNotice();
+  const { clip, arriving, pasteRevision, copy, cut, paste, undoPaste } = useSheetClipboard({ run, notify, remove, closeNotice });
 
   // 現在の種目のページ状態を取得（未設定なら {1, 1}）
   const getAppState = (a: Apparatus): AppPageState =>
@@ -179,6 +182,7 @@ export default function IndividualPage() {
     if (!sessionId || !deletedPage || deletedPage.apparatus !== apparatus || blockedByOtherPane(sessionId)) return;
     return run(async () => {
       const { records } = await restoreMemoPage({ sessionId, apparatus }, deletedPage);
+      await releaseCut(deletedPage.record);
       setPageRecords(records);
       // 最後の1枚を消した後の白紙は、何も書いていなければ数えない
       const lastPage = Math.max(deletedPage.page, ...records.filter(r => r.apparatus === apparatus).map(r => r.pageNumber));
@@ -210,6 +214,44 @@ export default function IndividualPage() {
   const handleApparatusChange = (a: Apparatus) => {
     closeNotice();
     setApparatus(a);
+  };
+
+  const thisSheet = { recordId, name: '', label: sheetLabel('', apparatus, currentPage) };
+  const cutSheet = () => {
+    if (!blockedByOtherPane(sessionId)) return cut(thisSheet, () => removePage(currentPage));
+  };
+  const emptyRecord = (a: Apparatus, page: number): MemoRecord => ({
+    id: `individual:${sessionId}:${a}:${page}`, sessionId, athleteName: '', apparatus: a, pageNumber: page,
+    strokes: [], updatedAt: new Date(),
+  });
+  const pasteHere = () => paste(emptyRecord(apparatus, currentPage), session.eJudgeCount, {
+    open: refreshRecords,
+    undone: async () => {
+      await refreshRecords();
+      setApparatus(apparatus);
+      updateAppState(apparatus, { currentPage });
+    },
+  });
+  // 新しいページは、コピー元と同じ種目に作る
+  const pasteAsNewPage = async () => {
+    if (!clip || blockedByOtherPane(sessionId)) return;
+    const a = clip.record.apparatus;
+    const before = getAppState(a);
+    const page = before.totalPages === 1 &&
+      await db.memoRecords.where('[sessionId+apparatus]').equals([sessionId, a]).count() === 0 ? 1 : before.totalPages + 1;
+    return paste(emptyRecord(a, page), session.eJudgeCount, {
+      open: async () => {
+        await refreshRecords();
+        setApparatus(a);
+        updateAppState(a, { currentPage: page, totalPages: page });
+        setDeletedPage(null);
+      },
+      undone: async () => {
+        await refreshRecords();
+        updateAppState(a, before);
+        setApparatus(apparatus);
+      },
+    });
   };
 
   const recsForApp = pageRecords.filter(r => r.apparatus === apparatus);
@@ -246,10 +288,10 @@ export default function IndividualPage() {
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${removing ? 'sheet-removing' : ''}`} inert={sheetCovered}>
+      <div className={`h-full ${removing ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={sheetCovered}>
         <SheetGate recordId={recordId} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
-            key={`${recordId}:${sheetRevision}`}
+            key={`${recordId}:${sheetRevision}:${pasteRevision}`}
             ref={sheetRef}
             apparatus={apparatus}
             eJudgeCount={session.eJudgeCount}
@@ -264,14 +306,16 @@ export default function IndividualPage() {
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
+            clipboard={{ clip, onCopy: () => copy(thisSheet), onCut: cutSheet, onPasteHere: pasteHere, onPasteAsNewPage: pasteAsNewPage }}
             onHome={() => navigate('/')}
             onApparatusChange={handleApparatusChange}
             suppressSave={sheetCovered || removing}
           />
         </SheetGate>
       </div>
-      <RemovalNotice notice={sheetCovered || deletedPage?.apparatus !== apparatus ? null : notice}
-        onUndo={undoDeletePage} onClose={closeNotice} />
+      <SheetNotice
+        notice={sheetCovered || (notice?.kind === 'removed' && deletedPage?.apparatus !== apparatus) ? null : notice}
+        onUndo={{ removed: undoDeletePage, pasted: undoPaste }} onClose={closeNotice} />
 
       {/* サムネイル付きページ一覧パネル */}
       {showPageList && (

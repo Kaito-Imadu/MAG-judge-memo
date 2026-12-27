@@ -67,6 +67,12 @@
 .memo-notes h3 { margin-top: 8px; font-size: 13px; font-weight: 700; color: var(--muted); }
 .memo-notes ul { margin: 6px 0 0; padding-left: 1.2em; list-style: disc; font-size: 13px; line-height: 1.7; }
 .memo-notes button { flex: none; min-height: 44px; padding-inline: 16px; border: 1px solid var(--rule); border-radius: 7px; font-size: 14px; font-weight: 700; }
+.memo-clip {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 12px 20px; margin-bottom: 25px; border: 1px solid #F39C12; border-left-width: 4px;
+  border-radius: 8px; background: var(--card); font-size: 14px; line-height: 1.6;
+}
+.memo-clip button { flex: none; min-height: 44px; padding-inline: 16px; border: 1px solid var(--rule); border-radius: 7px; font-weight: 700; }
 .memo-mast-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .memo-split i { width: 18px; height: 14px; border: 1.6px solid; border-radius: 3px; background: linear-gradient(currentColor, currentColor) center / 1.6px 100% no-repeat; }
 .memo-settings {

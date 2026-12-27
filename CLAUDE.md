@@ -57,7 +57,7 @@ src/
 │   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
-│   ├── RemovalNotice.tsx # 削除した直後の知らせ（取り消す）
+│   ├── SheetNotice.tsx   # 削除・切り取り・コピー・貼り付け直後の知らせ（取り消す）
 │   ├── SheetThumbnail.tsx # 一覧のサムネイル（3モード共通）
 │   ├── RankingModal.tsx  # 試技会(AA/種目別)・大会(個人/団体)のランキングモーダル
 │   ├── StatsModal.tsx    # 統計グラフ（RankingModal から遅延読み込み）
@@ -70,7 +70,8 @@ src/
 ├── hooks/
 │   ├── useSessionScores.ts # Dexie useLiveQuery でセッション内全スコア取得＋順位付け＋団体集計
 │   ├── useSheetPageAction.ts # ページ移動・一覧表示の前に JudgeSheet の保存完了を待つ
-│   ├── useSheetRemoval.ts # 採点画面からの削除（消える動きと、取り消しつきの知らせ）
+│   ├── useSheetNotice.ts # 採点画面の下に出す知らせと、用紙が消える動き
+│   ├── useSheetClipboard.ts # 用紙のコピー・切り取り・貼り付け（3モード共通）
 │   ├── useSheetHistory.ts # 見た用紙の履歴（ツールバーの「戻る」「進む」）
 │   ├── useWakeLock.ts    # 採点中の消灯防止（Screen Wake Lock）
 │   ├── useScrollToActive.ts # 一覧を開いたとき採点中のカードを表示
@@ -85,6 +86,7 @@ src/
 └── utils/
     ├── scoreCalc.ts      # E決定 / 決定点 の計算ロジック
     ├── memoPages.ts      # 大会・個別モードのページ削除/取り消し（ローテ名簿も更新）
+    ├── sheetClipboard.ts # 用紙の控え（clipboard テーブルに1枚）と、貼り付け先に合わせた変換
     ├── memoContent.ts    # 記入済み判定（手書き or デジタルスコア）
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
@@ -102,7 +104,7 @@ src/
     ├── exportStats.ts / charts.ts / stats.ts # 統計グラフの描画と集計
 ```
 
-## DB スキーマ (Dexie v5)
+## DB スキーマ (Dexie v6)
 ```typescript
 sessions: 'id, date, mode'
 // Session: { id, name, date, mode('trial'|'competition'|'individual'),
@@ -131,6 +133,9 @@ rotations: 'id, sessionId, [sessionId+order]'  // v5 新規
 //   startPage: number,                // このローテの先頭ページ番号
 //   createdAt: Date,
 // }
+
+clipboard: 'id'  // v6 新規。コピー・切り取りした用紙の控え（1枚だけ。バックアップには含めない）
+// SheetClip: { id, record: MemoRecord, name, label, cut }  // cut: 切り取ったまま未貼り付け。ここにしか残っていない
 
 // DigitalScores: {
 //   d?, e: (number|undefined)[], nd?,
