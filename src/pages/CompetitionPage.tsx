@@ -13,12 +13,16 @@ import EditRotationModal from '../components/EditRotationModal';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
-import { readSessionPages, removeMemoPage, restoreMemoPage, type PageRemoval } from '../utils/memoPages';
+import { readSessionPages, removeMemoPages, restoreMemoPages, type PageRemoval } from '../utils/memoPages';
 import { useSheetHistory } from '../hooks/useSheetHistory';
 import { useSheetNotice } from '../hooks/useSheetNotice';
 import { useSheetClipboard } from '../hooks/useSheetClipboard';
 import SheetNotice from '../components/SheetNotice';
 import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
+import { planCompetitionPages, planPasteHere } from '../utils/sheetPaste';
+import { useSheetSelection, type SelectionMark } from '../hooks/useSheetSelection';
+import { SelectMark, SelectionBar, SelectionHeaderButtons } from '../components/SheetSelection';
+import PasteTeamModal from '../components/PasteTeamModal';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
 import { useScrollToActive } from '../hooks/useScrollToActive';
@@ -28,12 +32,13 @@ const THUMB_W = 420;
 const THUMB_H = 252;
 
 // サムネイルカード
-function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, onClick, onDelete, rank }: {
+function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, mark, onClick, onDelete, rank }: {
   rec: MemoRecord | undefined;
   name: string;
   apparatus: Apparatus;
   eJudgeCount: number;
   isActive: boolean;
+  mark?: SelectionMark; // 選択中だけ
   onClick: () => void;
   onDelete: () => void;
   rank?: number;
@@ -53,7 +58,7 @@ function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, onClick, onDel
           ? 'border-accent bg-accent/5 shadow-md'
           : 'border-gray-200 dark:border-gray-700 hover:border-accent/50 hover:shadow'
       }`}>
-      <button onClick={onClick} className="w-full active:scale-95 relative">
+      <button onClick={onClick} disabled={mark === 'disabled'} aria-pressed={mark && mark === 'on'} className="w-full active:scale-95 relative">
         <SheetThumbnail rec={rec} apparatus={apparatus} eJudgeCount={eJudgeCount} mode="competition"
           width={THUMB_W} height={THUMB_H} />
         {rank !== undefined && (
@@ -67,6 +72,7 @@ function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, onClick, onDel
             {rank === 1 ? '🥇' : rank === 2 ? '🥈' : rank === 3 ? '🥉' : `${rank}位`}
           </span>
         )}
+        <SelectMark mark={mark} />
       </button>
       {/* 行1: 選手名 + 状態 + 削除 */}
       <div className="flex items-center gap-1 w-full px-1 mt-1">
@@ -81,10 +87,12 @@ function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, onClick, onDel
         {hasMemoContent(rec) && (
           <span className="text-success text-[11px] font-bold shrink-0">済</span>
         )}
-        <button onClick={onDelete}
-          className="text-danger text-xs font-bold px-3 min-h-[44px] rounded hover:bg-red-50 dark:hover:bg-red-900/20 shrink-0">
-          削除
-        </button>
+        {!mark && (
+          <button onClick={onDelete}
+            className="text-danger text-xs font-bold px-3 min-h-[44px] rounded hover:bg-red-50 dark:hover:bg-red-900/20 shrink-0">
+            削除
+          </button>
+        )}
       </div>
       {/* 行2: スコア（デジタルスコアがある時のみ）*/}
       {ds && (
@@ -111,7 +119,9 @@ export default function CompetitionPage() {
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [rotations, setRotations] = useState<Rotation[]>([]);
-  const [deletedPage, setDeletedPage] = useState<PageRemoval | null>(null);
+  const [deletedPage, setDeletedPage] = useState<{ removals: PageRemoval[]; total: number } | null>(null);
+  const selection = useSheetSelection();
+  const [choosingTeam, setChoosingTeam] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [showAddRotation, setShowAddRotation] = useState(false);
   const [editingRotation, setEditingRotation] = useState<Rotation | null>(null);
@@ -121,7 +131,7 @@ export default function CompetitionPage() {
   const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
-  const { removing, notice, notify, remove, closeNotice } = useSheetNotice();
+  const { removing, dropping, notice, notify, remove, closeNotice } = useSheetNotice();
   const { clip, arriving, pasteRevision, copy, cut, paste, undoPaste } = useSheetClipboard({ run, notify, remove, closeNotice });
   // ページ番号を振り直すと sheetRevision が変わり、履歴は最初からになる
   const history = useSheetHistory(session ? String(currentPage) : null, { resetKey: sheetRevision });
@@ -199,6 +209,7 @@ export default function CompetitionPage() {
   const openPageList = () => run(async () => {
     await syncPages();
     setPageListQuery('');
+    selection.stop();
     setShowPageList(true);
   });
 
@@ -229,17 +240,17 @@ export default function CompetitionPage() {
     if (sessionId && blockedByOtherPane(sessionId)) return;
     if (!sessionId || totalPages <= 1 || !window.confirm('このページのメモも含めて削除しますか？')) return;
     closeNotice();
-    return run(() => removePage(page));
+    return run(() => removePages([page]));
   };
 
-  const removePage = async (page: number) => {
-    const result = await removeMemoPage({ sessionId: sessionId! }, page);
-    // 最後の1枚を消したときは、白紙の1ページ目になる
-    const count = Math.max(1, totalPages - 1);
-    applyPages(result);
-    setDeletedPage(result.removal);
+  const removePages = async (pages: number[]) => {
+    const { removals, ...rest } = await removeMemoPages({ sessionId: sessionId! }, pages);
+    // すべて消したときは、白紙の1ページ目になる
+    const count = Math.max(1, totalPages - pages.length);
+    applyPages(rest);
+    setDeletedPage({ removals, total: totalPages });
     setTotalPages(count);
-    setCurrentPage(prev => prev > page ? prev - 1 : Math.min(prev, count));
+    setCurrentPage(prev => Math.min(prev - pages.filter(page => page < prev).length, count));
     setSheetRevision(v => v + 1);
   };
 
@@ -248,21 +259,22 @@ export default function CompetitionPage() {
     const name = (nameEdits[currentPage] ?? '').trim() || pageAthleteName(currentPage);
     const label = name ? `「${name}」の採点画面` : `${currentPage}ページ目の採点画面`;
     if (!window.confirm(`${label}を削除しますか？`)) return;
-    return run(() => remove(`${label}を削除しました`, () => removePage(currentPage)));
+    return run(() => remove(`${label}を削除しました`, () => removePages([currentPage])));
   };
 
   const undoDeletePage = () => {
     if (!sessionId || !deletedPage || blockedByOtherPane(sessionId)) return;
     return run(async () => {
-      const restored = await restoreMemoPage({ sessionId }, deletedPage);
-      await releaseCut(deletedPage.record);
+      const { removals, total } = deletedPage;
+      const restored = await restoreMemoPages({ sessionId }, removals);
+      await releaseCut(removals.map(r => r.record));
       // ここから setSheetRevision まで await を挟まない。選手名だけが先に変わると、
       // 開いている用紙がその名前で自動保存され、戻した記録を上書きする
       const records = applyPages(restored);
-      // 最後の1枚を消した後の白紙は、何も書いていなければ数えない
-      setTotalPages(prev => Math.max(deletedPage.page, records.at(-1)?.pageNumber ?? 1, prev === 1 ? 1 : prev + 1));
+      // すべて消した後の白紙は、何も書いていなければ数えない
+      setTotalPages(prev => Math.max(total, records.at(-1)?.pageNumber ?? 1, prev === 1 ? 1 : prev + removals.length));
       closeNotice();
-      setCurrentPage(deletedPage.page);
+      setCurrentPage(Math.min(...removals.map(r => r.page)));
       setDeletedPage(null);
       setSheetRevision(v => v + 1);
     });
@@ -331,35 +343,37 @@ export default function CompetitionPage() {
     </div>
   );
 
-  const sheetName = digitalNameDraft.trim() || pageAthleteName(currentPage);
-  const thisSheet = { recordId, name: sheetName, label: sheetLabel(sheetName, session.apparatus, currentPage) };
-  const cutSheet = () => {
-    if (!blockedByOtherPane(sessionId)) return cut(thisSheet, () => removePage(currentPage));
+  const pageId = (page: number) => `comp:${sessionId}:${page}`;
+  const sheetAt = (page: number) => {
+    const name = (nameEdits[page] ?? '').trim() || pageAthleteName(page);
+    return { recordId: pageId(page), name, label: sheetLabel(name, session.apparatus!, page) };
   };
-  const emptyRecord = (page: number): MemoRecord => ({
-    id: `comp:${sessionId}:${page}`, sessionId, athleteName: '', apparatus: session.apparatus!, pageNumber: page,
-    strokes: [], updatedAt: new Date(),
-  });
-  // 名簿の枠に貼るときは、その枠の選手名と所属を保つ
-  const pasteHere = () => paste(
-    { ...emptyRecord(currentPage), digitalAthleteName: sheetName || clip?.name, rotationId: currentRotation?.id },
-    session.eJudgeCount,
-    {
-      open: refreshRecords,
-      undone: async () => { await refreshRecords(); setCurrentPage(currentPage); },
-    },
-  );
-  const pasteAsNewPage = async () => {
+  const cutPages = (pages: number[], leaveList?: () => void) => {
     if (blockedByOtherPane(sessionId)) return;
-    // まだ何も書いていないセッションでは、白紙の1ページ目に入れる
-    const page = totalPages === 1 && await db.memoRecords.where('sessionId').equals(sessionId).count() === 0
-      ? 1 : totalPages + 1;
-    return paste({ ...emptyRecord(page), digitalAthleteName: clip?.name }, session.eJudgeCount, {
-      open: async () => {
+    return cut(pages.map(sheetAt), () => removePages(pages), { animate: pages.includes(currentPage), leaveList });
+  };
+  // 名簿の枠に貼るときは、その枠の選手名と所属を保つ
+  const pasteHere = () => paste(sessionId, held => planPasteHere(session, held, {
+    id: recordId, sessionId, athleteName: '', apparatus: session.apparatus!, pageNumber: currentPage,
+    digitalAthleteName: sheetAt(currentPage).name || held.items[0].name, rotationId: currentRotation?.id,
+  }), {
+    open: refreshRecords,
+    undone: async () => { await refreshRecords(); setCurrentPage(currentPage); },
+  });
+  const pasteAsNewPages = (teamName?: string) => {
+    setChoosingTeam(false);
+    if (blockedByOtherPane(sessionId)) return;
+    return paste(sessionId, async held => {
+      // まだ何も書いていないセッションでは、白紙の1ページ目から入れる
+      const empty = totalPages === 1 && await db.memoRecords.where('sessionId').equals(sessionId).count() === 0;
+      return planCompetitionPages(session, held, empty ? 0 : totalPages, teamName);
+    }, {
+      open: async ({ records }) => {
         await refreshRecords();
-        setTotalPages(page);
-        setCurrentPage(page);
+        setTotalPages(records.at(-1)!.pageNumber);
+        setCurrentPage(records[0].pageNumber);
         setDeletedPage(null);
+        setShowPageList(false);
       },
       undone: async () => {
         await refreshRecords();
@@ -368,6 +382,25 @@ export default function CompetitionPage() {
       },
     });
   };
+  const startPaste = () => { if (teamsEnabled) setChoosingTeam(true); else void pasteAsNewPages(); };
+  const teamNames = [...new Set(rotations.map(r => r.teamName?.trim() ?? '').filter(Boolean))];
+
+  // 一覧での選択。名前だけ登録したページも、名簿ごと移せるように選べる
+  const isSelectable = (page: number) => {
+    const rec = pageRecords.find(r => r.pageNumber === page);
+    return hasMemoContent(rec) || (!!rec && !!pageAthleteName(page));
+  };
+  const allPageNumbers = Array.from({ length: totalPages }, (_, i) => i + 1);
+  const selectedPages = allPageNumbers.filter(page => selection.has(pageId(page)));
+  const leaveList = () => setShowPageList(false);
+  const cardProps = (page: number) => ({
+    mark: selection.mark(pageId(page), isSelectable(page)),
+    onClick: () => {
+      if (!selection.selecting) jumpToPage(page);
+      else if (isSelectable(page)) selection.toggle(pageId(page));
+    },
+    onDelete: () => deletePage(page),
+  });
 
   const nextPage = currentPage < totalPages ? currentPage + 1 : null;
   const nextName = nextPage && ((nameEdits[nextPage] ?? '').trim() || pageAthleteName(nextPage));
@@ -415,11 +448,11 @@ export default function CompetitionPage() {
     </>
   );
 
-  const sheetCovered = showPageList || showAddRotation || editingRotation !== null || showRanking;
+  const sheetCovered = showPageList || showAddRotation || editingRotation !== null || showRanking || choosingTeam;
 
   return (
     <div className="relative h-full" inert={busy}>
-      <div className={`h-full ${removing ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={sheetCovered}>
+      <div className={`h-full ${dropping ? 'sheet-removing' : arriving ? 'sheet-arriving' : ''}`} inert={sheetCovered}>
         <SheetGate recordId={recordId} onEnter={syncPages} onOpenList={openPageList} onHome={() => navigate('/')}>
           <JudgeSheet
             key={`${recordId}:${sheetRevision}:${pasteRevision}`}
@@ -437,7 +470,10 @@ export default function CompetitionPage() {
             onHistoryBack={history.previous === undefined ? undefined : () => openVisited(history.previous)}
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
-            clipboard={{ clip, onCopy: () => copy(thisSheet), onCut: cutSheet, onPasteHere: pasteHere, onPasteAsNewPage: pasteAsNewPage }}
+            clipboard={{
+              clip, onCopy: () => copy([sheetAt(currentPage)]), onCut: () => cutPages([currentPage]),
+              onPasteHere: pasteHere, onPasteAll: startPaste, pasteAllLabel: '新しいページに貼り付け',
+            }}
             onHome={() => navigate('/')}
             digitalAthleteName={digitalNameDraft}
             headerOverlay={headerOverlay}
@@ -461,6 +497,10 @@ export default function CompetitionPage() {
           onClose={() => setShowRanking(false)}
           onJumpToPage={(page) => { setCurrentPage(page); setShowPageList(false); }}
         />
+      )}
+
+      {choosingTeam && clip && (
+        <PasteTeamModal clip={clip} teams={teamNames} onClose={() => setChoosingTeam(false)} onPaste={pasteAsNewPages} />
       )}
 
       {showAddRotation && (
@@ -554,6 +594,10 @@ export default function CompetitionPage() {
                     </button>
                   )}
                 </div>
+                <SelectionHeaderButtons selection={selection} clip={clip}
+                  canSelect={allPageNumbers.some(isSelectable)} onPaste={startPaste} />
+                {/* 選択中は、ページ番号が変わる操作を出さない */}
+                {!selection.selecting && <>
                 <button onClick={addPage}
                   className="px-3 py-1.5 min-h-[44px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
                              border border-gray-300 dark:border-gray-600 whitespace-nowrap">
@@ -570,6 +614,7 @@ export default function CompetitionPage() {
                     削除を取り消し
                   </button>
                 )}
+                </>}
                 <button onClick={() => setShowPageList(false)}
                   className="text-gray-400 hover:text-gray-600 text-xl min-w-[44px] min-h-[44px] flex items-center justify-center">
                   ×
@@ -616,8 +661,7 @@ export default function CompetitionPage() {
                         eJudgeCount={session.eJudgeCount}
                         isActive={r.item.page === currentPage}
                         rank={r.rank}
-                        onClick={() => jumpToPage(r.item.page)}
-                        onDelete={() => deletePage(r.item.page)}
+                        {...cardProps(r.item.page)}
                       />
                     ))}
                   </div>
@@ -697,7 +741,7 @@ export default function CompetitionPage() {
                       <span className="text-xs text-gray-500">
                         {g.pages.length}選手 / {pageRangeLabel(g.pages)}
                       </span>
-                      {g.rotation && (
+                      {g.rotation && !selection.selecting && (
                         <button
                           onClick={() => run(() => setEditingRotation(g.rotation!))}
                           className="ml-auto text-xs px-4 py-1 min-h-[44px] rounded-md
@@ -722,8 +766,7 @@ export default function CompetitionPage() {
                             apparatus={session.apparatus!}
                             eJudgeCount={session.eJudgeCount}
                             isActive={page === currentPage}
-                            onClick={() => jumpToPage(page)}
-                            onDelete={() => deletePage(page)}
+                            {...cardProps(page)}
                           />
                         );
                       })}
@@ -732,6 +775,9 @@ export default function CompetitionPage() {
                 ));
               })()}
             </div>
+            <SelectionBar selection={selection}
+              visibleIds={allPageNumbers.filter(page => matchesPageQuery(page) && isSelectable(page)).map(pageId)}
+              onCopy={() => copy(selectedPages.map(sheetAt), leaveList)} onCut={() => cutPages(selectedPages, leaveList)} />
           </div>
         </div>
       )}

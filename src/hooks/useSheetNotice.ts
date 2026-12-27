@@ -10,22 +10,27 @@ export interface Notice { text: string; kind: NoticeKind }
 export function useSheetNotice() {
   // true の間は JudgeSheet の自動保存も止める（消した記録を書き戻さないため）
   const [removing, setRemoving] = useState(false);
+  // 消える動きを見せている間
+  const [dropping, setDropping] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const notify = useCallback((text: string, kind: NoticeKind) => setNotice({ text, kind }), []);
   const closeNotice = useCallback(() => setNotice(null), []);
 
-  const remove = async (text: string, action: () => Promise<void>) => {
+  const remove = async (text: string, action: () => Promise<void>, animate = true) => {
     setNotice(null);
     setRemoving(true);
+    setDropping(animate);
     try {
-      await new Promise(resolve => window.setTimeout(resolve, REMOVE_MS));
+      // 動きを見せないときも、自動保存が止まるまで一拍待つ
+      await new Promise(resolve => window.setTimeout(resolve, animate ? REMOVE_MS : 50));
       await action();
       notify(text, 'removed');
     } finally {
       setRemoving(false);
+      setDropping(false);
     }
   };
 
-  return { removing, notice, notify, remove, closeNotice };
+  return { removing, dropping, notice, notify, remove, closeNotice };
 }

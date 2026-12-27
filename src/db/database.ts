@@ -52,12 +52,17 @@ export interface MemoRecord {
   updatedAt: Date;
 }
 
-// コピー・切り取りした採点用紙の控え（1枚だけ）
-export interface SheetClip {
-  id: string;
+export interface ClipItem {
   record: MemoRecord;
   name: string;    // 選手名。無ければ空
   label: string;   // 画面に出す呼び名
+}
+
+// コピー・切り取りした採点用紙の控え（1回ぶんだけ）
+export interface SheetClip {
+  id: string;
+  items: ClipItem[];
+  label: string;   // 全体の呼び名
   cut: boolean;    // 切り取ったまま、まだ貼り付けていない（ここにしか残っていない）
 }
 
@@ -116,5 +121,14 @@ db.version(5).stores({
 
 // v6: コピー・切り取りした採点用紙の控え（ほかのテーブルは v5 のまま）
 db.version(6).stores({ clipboard: 'id' });
+
+// v7: 控えを複数枚にする。v6 の控え（1枚）は切り取ったままのことがあるので引き継ぐ
+db.version(7).stores({ clipboard: 'id' }).upgrade(tx =>
+  tx.table('clipboard').toCollection().modify(clip => {
+    if (!clip.record) return;
+    clip.items = [{ record: clip.record, name: clip.name, label: clip.label }];
+    delete clip.record;
+    delete clip.name;
+  }));
 
 export { db };
