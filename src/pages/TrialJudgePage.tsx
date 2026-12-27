@@ -7,13 +7,15 @@ import { useTrialSheets, trialSheet, trialSheetsOf } from '../hooks/useTrialShee
 import { SelectMark, SelectionBar, SelectionHeaderButtons } from '../components/SheetSelection';
 import { planPasteHere, planTrialSheets } from '../utils/sheetPaste';
 import { blockedByOtherPane } from '../utils/splitView';
+import { sessionCaption } from '../utils/sessionCaption';
+import SheetListScreen, { ApparatusToggle, ListToggle } from '../components/SheetListScreen';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
 import SheetGate from '../components/SheetGate';
 import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
-import { APPARATUS_LIST, APPARATUS_MAP } from '../constants/apparatus';
+import { APPARATUS_MAP } from '../constants/apparatus';
 import SheetThumbnail from '../components/SheetThumbnail';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { useSessionScores, rankBy } from '../hooks/useSessionScores';
@@ -26,6 +28,7 @@ import { trialRecordId } from '../utils/trialAthletes';
 
 const THUMB_W = 420;
 const THUMB_H = 252;
+const LIST_COLUMN_W = 360; // 一覧の列の最小幅。iPad の横向きで3列
 
 function ThumbCard({ rec, apparatus, athleteName, eJudgeCount, isActive, mark, onClick, rank }: {
   rec: MemoRecord | undefined;
@@ -104,6 +107,7 @@ export default function TrialJudgePage() {
   const [showRanking, setShowRanking] = useState(false);
   const [listApparatus, setListApparatus] = useState<Apparatus>('FX');
   const [listQuery, setListQuery] = useState('');
+  const [listSort, setListSort] = useState<'rank' | 'order'>('rank');
   const { sheetRef, busy, run } = useSheetPageAction();
   const {
     removing, dropping, notice, remove, closeNotice, clip, arriving, pasteRevision, copy, cut, paste, undoPaste,
@@ -138,9 +142,11 @@ export default function TrialJudgePage() {
   // 選手名での絞り込み。順位は全体で付けたものをそのまま残す
   const visibleListRows = useMemo(() => {
     const q = listQuery.trim().toLowerCase();
-    if (!q) return listRows;
-    return listRows.filter(r => r.item.name.toLowerCase().includes(q));
-  }, [listRows, listQuery]);
+    const rows = listRows.filter(r => r.item.name.toLowerCase().includes(q));
+    if (listSort === 'rank' || !session) return rows;
+    const order = new Map(session.athletes.map((name, i) => [name, i]));
+    return rows.sort((a, b) => order.get(a.item.name)! - order.get(b.item.name)!);
+  }, [listRows, listQuery, listSort, session]);
 
   if (session === null) return <MissingSession />;
   if (!session || session.id !== sessionId || !sessionId) return null;
@@ -185,8 +191,10 @@ export default function TrialJudgePage() {
     return paste(sessionId, held => planTrialSheets(session, held), {
       open: ({ records, athletes }) => {
         setAddedAthletes(athletes);
-        setShowListPanel(false);
-        if (records.length > 0) open(records[0]);
+        if (records.length === 0) return;
+        // 一覧から貼り付けたときは一覧に留まり、貼り付けた種目を出す
+        if (showListPanel) setListApparatus(records[0].apparatus);
+        else open(records[0]);
       },
       undone: reopenCurrent,
     });
@@ -195,11 +203,10 @@ export default function TrialJudgePage() {
   // 一覧での選択。種目を切り替えても選んだままにできる
   const selectableIds = new Set((data?.scored ?? []).filter(e => hasMemoContent(e.record)).map(e => e.record.id));
   const selectedSheets = trialSheetsOf(sessionId, session.athletes).filter(sheet => selection.has(sheet.recordId));
-  const leaveList = () => setShowListPanel(false);
   const cutSelected = () => {
     if (blockedByOtherPane(sessionId)) return;
     const ids = selectedSheets.map(sheet => sheet.recordId);
-    return cut(selectedSheets, () => removeRecords(ids), { animate: ids.includes(recordId), leaveList });
+    return cut(selectedSheets, () => removeRecords(ids), selection.stop);
   };
 
   // 種目はそのままに、登録順で前後の選手へ移動する。
@@ -273,6 +280,7 @@ export default function TrialJudgePage() {
             recordId={recordId}
             sessionId={sessionId}
             sessionName={session.name}
+            sessionCaption={sessionCaption(session)}
             mode="trial"
             athleteName={athleteName}
             pageNumber={0}
@@ -283,7 +291,7 @@ export default function TrialJudgePage() {
             onHistoryForward={history.next === undefined ? undefined : () => openVisited(history.next)}
             onDelete={deleteSheet}
             clipboard={{
-              clip, onCopy: () => copy([thisSheet]), onCut: () => cut([thisSheet], () => removeRecords([recordId]), { animate: true }),
+              clip, onCopy: () => copy([thisSheet]), onCut: () => cut([thisSheet], () => removeRecords([recordId])),
               onPasteHere: pasteHere, onPasteAll: pasteAll, pasteAllLabel: '元の選手名で貼り付け',
             }}
             suppressSave={removing}
@@ -292,100 +300,67 @@ export default function TrialJudgePage() {
           />
         </SheetGate>
       </div>
-      <SheetNotice notice={showListPanel || showRanking ? null : notice}
-        onUndo={{ removed: () => undoRemove(open), pasted: undoPaste }} onClose={closeNotice} />
+      <SheetNotice notice={showRanking ? null : notice}
+        onUndo={{ removed: () => undoRemove(showListPanel ? undefined : open), pasted: undoPaste }} onClose={closeNotice} />
 
       {showListPanel && (
-        <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center overlay-inset"
-             onClick={() => setShowListPanel(false)}>
-          <div onClick={e => e.stopPropagation()}
-               className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-6xl max-h-full flex flex-col overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center gap-3 shrink-0 flex-wrap">
-              <h3 className="font-bold text-primary dark:text-accent text-base shrink-0">選手一覧</h3>
-              <div className="flex gap-1 flex-wrap">
-                {APPARATUS_LIST.map(a => (
-                  <button key={a.code} onClick={() => setListApparatus(a.code)}
-                    className={`px-2.5 py-1.5 rounded text-xs font-bold min-h-[36px] ${
-                      listApparatus === a.code
-                        ? 'bg-accent text-white'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600'
-                    }`}>
-                    {a.code}
-                  </button>
-                ))}
-              </div>
-              <input
-                value={listQuery}
-                onChange={e => setListQuery(e.target.value)}
-                placeholder="選手名で検索"
-                className="w-40 px-2.5 py-1.5 min-h-[36px] rounded-lg text-sm
-                           bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200
-                           border border-gray-300 dark:border-gray-600
-                           focus:outline-none focus:border-accent"
-              />
-              {listQuery && (
-                <button onClick={() => setListQuery('')}
-                  className="px-2 py-1.5 min-h-[36px] text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 shrink-0">
-                  クリア
-                </button>
-              )}
+        <SheetListScreen caption={sessionCaption(session)} onBack={() => setShowListPanel(false)} onHome={() => navigate('/')}
+          title={`選手一覧 ${APPARATUS_MAP[listApparatus].name} ${
+            listQuery.trim() ? `${visibleListRows.length}名（全${listRows.length}名）` : `${listRows.length}名`}`}
+          controls={
+            <>
+              <ApparatusToggle value={listApparatus} onChange={setListApparatus} />
+              <ListToggle label="並べ替え" value={listSort} onChange={setListSort}
+                options={[{ value: 'rank', label: 'ランキング順' }, { value: 'order', label: '名簿順' }]} />
+              <input value={listQuery} onChange={e => setListQuery(e.target.value)} type="search"
+                aria-label="選手名で検索" placeholder="選手名で検索"
+                className="min-h-[44px] w-44 rounded-lg border border-gray-300 bg-white px-2.5 text-sm text-gray-700
+                           focus:border-accent focus:outline-none dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200" />
               <SelectionHeaderButtons selection={selection} clip={clip} canSelect={selectableIds.size > 0} onPaste={pasteAll} />
-              <button onClick={() => { setShowListPanel(false); setShowRanking(true); }}
-                className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold min-h-[36px]
-                           bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600
-                           text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 shrink-0">
-                <span>🏆</span>順位表
-              </button>
-              <button onClick={() => setShowListPanel(false)}
-                className="text-gray-400 hover:text-gray-600 text-xl min-w-[44px] min-h-[44px] flex items-center justify-center shrink-0">
-                ×
-              </button>
-            </div>
-            <div className="px-5 py-1.5 text-xs text-gray-500 dark:text-gray-400 shrink-0 border-b border-gray-100 dark:border-gray-700/50">
-              {APPARATUS_MAP[listApparatus].name}（{listApparatus}） / {
-                listQuery.trim() ? `${visibleListRows.length} 名（全 ${listRows.length} 名）` : `${listRows.length} 名`
-              }
-            </div>
-            <div className="flex-1 overflow-y-auto p-3">
-              {/* スコアはパネルを開いてから読み込むため、読み込み前は空のサムネが登録順に並び、
-                  読み込み後に順位順へ並び替わってしまう。誤タップを防ぐため読み込み完了まで待つ */}
-              {!data ? (
-                <div role="status" className="text-center text-sm text-gray-400 py-8">読み込み中…</div>
-              ) : visibleListRows.length === 0 ? (
-                <div className="text-center text-sm text-gray-400 italic py-8">
-                  {listQuery.trim() ? '該当する選手がいません' : '選手が登録されていません'}
-                </div>
-              ) : (
-                <div className="grid gap-3"
-                  style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
-                  {visibleListRows.map(r => {
-                    const isActive = r.item.name === athleteName && listApparatus === currentApparatus;
-                    const id = trialRecordId(sessionId, r.item.name, listApparatus);
-                    return (
-                      <ThumbCard
-                        key={r.item.name}
-                        rec={r.item.entry?.record}
-                        apparatus={listApparatus}
-                        athleteName={r.item.name}
-                        eJudgeCount={session.eJudgeCount}
-                        isActive={isActive}
-                        rank={r.rank}
-                        mark={selection.mark(id, selectableIds.has(id))}
-                        onClick={() => {
-                          if (!selection.selecting) void jumpTo(r.item.name, listApparatus);
-                          else if (selectableIds.has(id)) selection.toggle(id);
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+              <button onClick={() => setShowRanking(true)}
+                className="min-h-[44px] shrink-0 rounded-lg border border-gray-300 bg-white px-3 text-sm font-bold text-gray-700
+                           dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200">🏆 順位表</button>
+            </>
+          }
+          footer={
             <SelectionBar selection={selection}
               visibleIds={visibleListRows.map(r => trialRecordId(sessionId, r.item.name, listApparatus)).filter(id => selectableIds.has(id))}
-              onCopy={() => copy(selectedSheets, leaveList)} onCut={cutSelected} />
-          </div>
-        </div>
+              onCopy={() => copy(selectedSheets, selection.stop)} onCut={cutSelected} />
+          }>
+          {/* スコアはパネルを開いてから読み込むため、読み込み前は空のサムネが登録順に並び、
+              読み込み後に順位順へ並び替わってしまう。誤タップを防ぐため読み込み完了まで待つ */}
+          {!data ? (
+            <div role="status" className="text-center text-sm text-gray-400 py-8">読み込み中…</div>
+          ) : visibleListRows.length === 0 ? (
+            <div className="text-center text-sm text-gray-400 italic py-8">
+              {listQuery.trim() ? '該当する選手がいません' : '選手が登録されていません'}
+            </div>
+          ) : (
+            <div className="grid gap-3"
+              style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${LIST_COLUMN_W}px), 1fr))` }}>
+              {visibleListRows.map(r => {
+                const isActive = r.item.name === athleteName && listApparatus === currentApparatus;
+                const id = trialRecordId(sessionId, r.item.name, listApparatus);
+                return (
+                  <ThumbCard
+                    key={r.item.name}
+                    rec={r.item.entry?.record}
+                    apparatus={listApparatus}
+                    athleteName={r.item.name}
+                    eJudgeCount={session.eJudgeCount}
+                    isActive={isActive}
+                    rank={r.rank}
+                    mark={selection.mark(id, selectableIds.has(id))}
+                    onClick={() => {
+                      if (!selection.selecting) void jumpTo(r.item.name, listApparatus);
+                      else if (selectableIds.has(id)) selection.toggle(id);
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </SheetListScreen>
       )}
 
       {showRanking && (

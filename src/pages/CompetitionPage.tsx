@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../db/database';
+import { APPARATUS_MAP } from '../constants/apparatus';
 import type { Session, MemoRecord, Rotation } from '../db/database';
 import type { Apparatus } from '../types';
 import JudgeSheet from '../components/JudgeSheet';
@@ -22,22 +23,26 @@ import { releaseCut, sheetLabel } from '../utils/sheetClipboard';
 import { planCompetitionPages, planPasteHere } from '../utils/sheetPaste';
 import { useSheetSelection, type SelectionMark } from '../hooks/useSheetSelection';
 import { SelectMark, SelectionBar, SelectionHeaderButtons } from '../components/SheetSelection';
+import SheetListScreen, { ListToggle } from '../components/SheetListScreen';
 import PasteTeamModal from '../components/PasteTeamModal';
 import { useSheetPageAction } from '../hooks/useSheetPageAction';
 import { blockedByOtherPane } from '../utils/splitView';
+import { sessionCaption } from '../utils/sessionCaption';
 import { useScrollToActive } from '../hooks/useScrollToActive';
 
 // サムネイル描画用定数（内部解像度。表示は列幅にフィット）
 const THUMB_W = 420;
 const THUMB_H = 252;
+const LIST_COLUMN_W = 360; // 一覧の列の最小幅。iPad の横向きで3列
 
 // サムネイルカード
-function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, mark, onClick, onDelete, rank }: {
+function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, focused, mark, onClick, onDelete, rank }: {
   rec: MemoRecord | undefined;
   name: string;
   apparatus: Apparatus;
   eJudgeCount: number;
   isActive: boolean;
+  focused: boolean; // 貼り付けた直後などに、見える位置へ動かす
   mark?: SelectionMark; // 選択中だけ
   onClick: () => void;
   onDelete: () => void;
@@ -48,7 +53,7 @@ function ThumbCard({ rec, name, apparatus, eJudgeCount, isActive, mark, onClick,
   const finalVal = ds ? calcFinal(ds, apparatus) : undefined;
   const bonus = getBonusValue(ds, apparatus);
   const decimals = E_FINAL_DECIMALS;
-  const cardRef = useScrollToActive(isActive);
+  const cardRef = useScrollToActive(isActive, focused);
 
   return (
     <div ref={cardRef}
@@ -119,7 +124,7 @@ export default function CompetitionPage() {
   const [showPageList, setShowPageList] = useState(false);
   const [pageRecords, setPageRecords] = useState<MemoRecord[]>([]);
   const [rotations, setRotations] = useState<Rotation[]>([]);
-  const [deletedPage, setDeletedPage] = useState<{ removals: PageRemoval[]; total: number } | null>(null);
+  const [deletedPage, setDeletedPage] = useState<{ removals: PageRemoval[]; total: number; current: number } | null>(null);
   const selection = useSheetSelection();
   const [choosingTeam, setChoosingTeam] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
@@ -129,6 +134,7 @@ export default function CompetitionPage() {
   const [rankKey, setRankKey] = useState<'final' | 'd' | 'eFinal' | 'nd'>('final');
   const [pageListQuery, setPageListQuery] = useState('');
   const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
+  const [focusedPage, setFocusedPage] = useState<number | null>(null);
   const [sheetRevision, setSheetRevision] = useState(0);
   const { sheetRef, busy, run } = useSheetPageAction();
   const { removing, dropping, notice, notify, remove, closeNotice } = useSheetNotice();
@@ -210,12 +216,12 @@ export default function CompetitionPage() {
     await syncPages();
     setPageListQuery('');
     selection.stop();
+    setFocusedPage(null);
     setShowPageList(true);
   });
 
   const openAddRotation = () => run(async () => {
     await syncPages();
-    setShowPageList(false);
     setShowAddRotation(true);
   });
 
@@ -224,6 +230,7 @@ export default function CompetitionPage() {
     const count = records.at(-1)?.pageNumber ?? 1;
     setTotalPages(count);
     setCurrentPage(Math.min(firstPage, count));
+    setFocusedPage(firstPage);
     setSheetRevision(v => v + 1);
     setDeletedPage(null);
     closeNotice();
@@ -248,7 +255,7 @@ export default function CompetitionPage() {
     // すべて消したときは、白紙の1ページ目になる
     const count = Math.max(1, totalPages - pages.length);
     applyPages(rest);
-    setDeletedPage({ removals, total: totalPages });
+    setDeletedPage({ removals, total: totalPages, current: currentPage });
     setTotalPages(count);
     setCurrentPage(prev => Math.min(prev - pages.filter(page => page < prev).length, count));
     setSheetRevision(v => v + 1);
@@ -264,8 +271,9 @@ export default function CompetitionPage() {
 
   const undoDeletePage = () => {
     if (!sessionId || !deletedPage || blockedByOtherPane(sessionId)) return;
+    selection.stop();
     return run(async () => {
-      const { removals, total } = deletedPage;
+      const { removals, total, current } = deletedPage;
       const restored = await restoreMemoPages({ sessionId }, removals);
       await releaseCut(removals.map(r => r.record));
       // ここから setSheetRevision まで await を挟まない。選手名だけが先に変わると、
@@ -274,7 +282,8 @@ export default function CompetitionPage() {
       // すべて消した後の白紙は、何も書いていなければ数えない
       setTotalPages(prev => Math.max(total, records.at(-1)?.pageNumber ?? 1, prev === 1 ? 1 : prev + removals.length));
       closeNotice();
-      setCurrentPage(Math.min(...removals.map(r => r.page)));
+      // 一覧で取り消したときは、採点していたページのままにする
+      setCurrentPage(showPageList ? current : Math.min(...removals.map(r => r.page)));
       setDeletedPage(null);
       setSheetRevision(v => v + 1);
     });
@@ -348,9 +357,9 @@ export default function CompetitionPage() {
     const name = (nameEdits[page] ?? '').trim() || pageAthleteName(page);
     return { recordId: pageId(page), name, label: sheetLabel(name, session.apparatus!, page) };
   };
-  const cutPages = (pages: number[], leaveList?: () => void) => {
+  const cutPages = (pages: number[], onHeld?: () => void) => {
     if (blockedByOtherPane(sessionId)) return;
-    return cut(pages.map(sheetAt), () => removePages(pages), { animate: pages.includes(currentPage), leaveList });
+    return cut(pages.map(sheetAt), () => removePages(pages), onHeld);
   };
   // 名簿の枠に貼るときは、その枠の選手名と所属を保つ
   const pasteHere = () => paste(sessionId, held => planPasteHere(session, held, {
@@ -371,17 +380,21 @@ export default function CompetitionPage() {
       open: async ({ records }) => {
         await refreshRecords();
         setTotalPages(records.at(-1)!.pageNumber);
-        setCurrentPage(records[0].pageNumber);
+        // 一覧から貼り付けたときは一覧に留まり、採点中のページも変えない
+        if (showPageList) setFocusedPage(records[0].pageNumber);
+        else setCurrentPage(records[0].pageNumber);
         setDeletedPage(null);
-        setShowPageList(false);
       },
       undone: async () => {
         await refreshRecords();
         setTotalPages(totalPages);
         setCurrentPage(currentPage);
+        setFocusedPage(null);
       },
     });
   };
+  // 取り消すとページ番号が変わるので、選びかけの選択は解く
+  const undoPasted = () => { selection.stop(); void undoPaste(); };
   const startPaste = () => { if (teamsEnabled) setChoosingTeam(true); else void pasteAsNewPages(); };
   const teamNames = [...new Set(rotations.map(r => r.teamName?.trim() ?? '').filter(Boolean))];
 
@@ -392,8 +405,8 @@ export default function CompetitionPage() {
   };
   const allPageNumbers = Array.from({ length: totalPages }, (_, i) => i + 1);
   const selectedPages = allPageNumbers.filter(page => selection.has(pageId(page)));
-  const leaveList = () => setShowPageList(false);
   const cardProps = (page: number) => ({
+    focused: page === focusedPage,
     mark: selection.mark(pageId(page), isSelectable(page)),
     onClick: () => {
       if (!selection.selecting) jumpToPage(page);
@@ -448,7 +461,8 @@ export default function CompetitionPage() {
     </>
   );
 
-  const sheetCovered = showPageList || showAddRotation || editingRotation !== null || showRanking || choosingTeam;
+  const modalOpen = showAddRotation || editingRotation !== null || showRanking || choosingTeam;
+  const sheetCovered = showPageList || modalOpen;
 
   return (
     <div className="relative h-full" inert={busy}>
@@ -462,6 +476,7 @@ export default function CompetitionPage() {
             recordId={recordId}
             sessionId={sessionId}
             sessionName={session.name}
+            sessionCaption={sessionCaption(session)}
             mode="competition"
             athleteName=""
             pageNumber={currentPage}
@@ -482,8 +497,8 @@ export default function CompetitionPage() {
           />
         </SheetGate>
       </div>
-      <SheetNotice notice={sheetCovered ? null : notice}
-        onUndo={{ removed: undoDeletePage, pasted: undoPaste }} onClose={closeNotice} />
+      <SheetNotice notice={modalOpen ? null : notice}
+        onUndo={{ removed: undoDeletePage, pasted: undoPasted }} onClose={closeNotice} />
 
       {showRanking && (
         <RankingModal
@@ -523,263 +538,220 @@ export default function CompetitionPage() {
         />
       )}
 
-      {/* サムネイル付きページ一覧パネル */}
       {showPageList && (
-        <div className="absolute inset-0 z-50 flex overlay-inset">
-          {/* 背景タップで閉じる */}
-          <div className="absolute inset-0 bg-black/40" onClick={() => setShowPageList(false)} />
-
-          {/* 中央パネル */}
-          <div className="relative m-auto w-[95vw] max-w-[1200px] max-h-full bg-white dark:bg-gray-800
-                          rounded-xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-5 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between shrink-0 flex-wrap gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <h3 className="font-bold text-gray-700 dark:text-gray-300">
-                  選手一覧 — {session.apparatus}
-                </h3>
-                {/* 並べ替えトグル */}
-                <div className="flex rounded-lg overflow-hidden border border-gray-300 dark:border-gray-600">
-                  <button onClick={() => setPageListSort('order')}
-                    className={`px-2.5 py-1 text-xs font-bold min-h-[44px] ${
-                      pageListSort === 'order' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                    }`}>
-                    ローテ順
-                  </button>
-                  <button onClick={() => setPageListSort('rank')}
-                    className={`px-2.5 py-1 text-xs font-bold min-h-[44px] ${
-                      pageListSort === 'rank' ? 'bg-accent text-white' : 'bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                    }`}>
-                    ランキング順
-                  </button>
-                </div>
-                {/* ランキングモードの指標切替 */}
-                {pageListSort === 'rank' && (
-                  <div className="flex items-center gap-1">
-                    <span className="text-xs text-gray-500 dark:text-gray-400">指標:</span>
-                    {([
-                      { k: 'final' as const, label: '決定点' },
-                      { k: 'd' as const, label: 'D' },
-                      { k: 'eFinal' as const, label: 'E' },
-                      { k: 'nd' as const, label: 'ND' },
-                    ]).map(opt => (
-                      <button key={opt.k} onClick={() => setRankKey(opt.k)}
-                        className={`px-3 py-1 rounded text-xs font-bold min-h-[44px] ${
-                          rankKey === opt.k
-                            ? 'bg-primary text-white'
-                            : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'
-                        }`}>
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <div className="relative">
-                  <input
-                    value={pageListQuery}
-                    onChange={e => setPageListQuery(e.target.value)}
-                    placeholder="選手名で検索"
-                    className="w-48 pl-2.5 pr-11 py-1.5 min-h-[44px] rounded-lg text-sm
-                               bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200
-                               border border-gray-300 dark:border-gray-600
-                               focus:outline-none focus:border-accent"
-                  />
-                  {pageListQuery && (
-                    <button onClick={() => setPageListQuery('')}
-                      className="absolute right-0 top-1/2 -translate-y-1/2 w-11 h-11 rounded
-                                 text-gray-400 hover:text-gray-600 text-sm leading-none"
-                      aria-label="検索をクリア">
-                      ×
-                    </button>
-                  )}
-                </div>
-                <SelectionHeaderButtons selection={selection} clip={clip}
-                  canSelect={allPageNumbers.some(isSelectable)} onPaste={startPaste} />
-                {/* 選択中は、ページ番号が変わる操作を出さない */}
-                {!selection.selecting && <>
-                <button onClick={addPage}
-                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
-                             border border-gray-300 dark:border-gray-600 whitespace-nowrap">
-                  + 選手を追加
-                </button>
-                <button onClick={openAddRotation}
-                  className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm whitespace-nowrap">
-                  + ローテ追加
-                </button>
-                {deletedPage && (
-                  <button onClick={undoDeletePage}
-                    className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
-                               dark:bg-amber-900/30 dark:text-amber-300">
-                    削除を取り消し
+        <SheetListScreen title={`選手一覧 ${APPARATUS_MAP[session.apparatus].name}`} caption={sessionCaption(session)}
+          onBack={() => setShowPageList(false)} onHome={() => navigate('/')}
+          controls={
+            <>
+              <ListToggle label="並べ替え" value={pageListSort} onChange={setPageListSort}
+                options={[{ value: 'order', label: 'ローテ順' }, { value: 'rank', label: 'ランキング順' }]} />
+              {pageListSort === 'rank' && (
+                <ListToggle label="順位の指標" value={rankKey} onChange={setRankKey} options={[
+                  { value: 'final', label: '決定点' }, { value: 'd', label: 'D' }, { value: 'eFinal', label: 'E' }, { value: 'nd', label: 'ND' },
+                ]} />
+              )}
+              <div className="relative">
+                <input
+                  value={pageListQuery}
+                  onChange={e => setPageListQuery(e.target.value)}
+                  placeholder="選手名で検索"
+                  className="w-48 pl-2.5 pr-11 py-1.5 min-h-[44px] rounded-lg text-sm
+                             bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200
+                             border border-gray-300 dark:border-gray-600
+                             focus:outline-none focus:border-accent"
+                />
+                {pageListQuery && (
+                  <button onClick={() => setPageListQuery('')}
+                    className="absolute right-0 top-1/2 -translate-y-1/2 w-11 h-11 rounded
+                               text-gray-400 hover:text-gray-600 text-sm leading-none"
+                    aria-label="検索をクリア">
+                    ×
                   </button>
                 )}
-                </>}
-                <button onClick={() => setShowPageList(false)}
-                  className="text-gray-400 hover:text-gray-600 text-xl min-w-[44px] min-h-[44px] flex items-center justify-center">
-                  ×
-                </button>
               </div>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3 space-y-4">
-              {pageListSort === 'rank' ? (() => {
-                // ランキング順: フラットに並べ替え、未入力は末尾。
-                // 決定点/D/E は高い順、ND は少ない順（=良い順）
-                const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
-                const entries = allPages.map(page => {
-                  const rec = pageRecords.find(r => r.pageNumber === page);
-                  const ds = rec?.digitalScores;
-                  const d = ds?.d;
-                  const eFinal = ds ? getEFinal(ds) : undefined;
-                  const nd = ds?.nd;
-                  const final = ds ? calcFinal(ds, session.apparatus!) : undefined;
-                  return { page, rec, d, eFinal, nd, final };
-                });
-                const getScore = (e: typeof entries[number]): number | undefined => {
-                  if (rankKey === 'final') return e.final;
-                  if (rankKey === 'd') return e.d;
-                  if (rankKey === 'eFinal') return e.eFinal;
-                  // ND: 少ない方が良いので符号反転
-                  if (rankKey === 'nd') return typeof e.nd === 'number' ? -e.nd : undefined;
-                  return undefined;
-                };
-                // 順位は全ページで付けてから、検索に一致するものだけ表示する
-                const ranked = rankBy(entries, getScore).filter(r => matchesPageQuery(r.item.page));
-                if (ranked.length === 0) {
-                  return <div className="text-center text-sm text-gray-400 italic py-8">該当する選手がいません</div>;
-                }
-                return (
-                  <div className="grid gap-3"
-                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
-                    {ranked.map(r => (
-                      <ThumbCard
-                        key={r.item.page}
-                        rec={r.item.rec}
-                        name={pageAthleteName(r.item.page)}
-                        apparatus={session.apparatus!}
-                        eJudgeCount={session.eJudgeCount}
-                        isActive={r.item.page === currentPage}
-                        rank={r.rank}
-                        {...cardProps(r.item.page)}
-                      />
-                    ))}
-                  </div>
-                );
-              })() : (() => {
-                // ページ順に走査し、連続して同じローテに属するページを1グループに。
-                // ローテ無し（個人）も連続するならまとめる。
-                // → 結果としてセッション内に追加した順序で表示される。
-                const recByPage = new Map<number, MemoRecord>();
-                pageRecords.forEach(r => recByPage.set(r.pageNumber, r));
-
-                const resolveRotationForPage = (p: number): Rotation | null => {
-                  const rec = recByPage.get(p);
-                  if (rec?.rotationId) {
-                    const direct = rotations.find(r => r.id === rec.rotationId);
-                    if (direct) return direct;
-                  }
-                  if (!rec?.rotationId) {
-                    const byRange = rotations.find(r =>
-                      p >= r.startPage && p < r.startPage + r.athletes.length,
-                    );
-                    if (byRange) return byRange;
-                  }
-                  return null;
-                };
-
-                const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
-                const groups: { rotation: Rotation | null; pages: number[] }[] = [];
-                let currentKey: string | null | undefined = undefined;
-                let currentRot: Rotation | null = null;
-                let currentPages: number[] = [];
-                for (const p of allPages) {
-                  const rot = resolveRotationForPage(p);
-                  const key = rot?.id ?? null;
-                  if (key === currentKey) {
-                    currentPages.push(p);
-                  } else {
-                    if (currentPages.length > 0) {
-                      groups.push({ rotation: currentRot, pages: currentPages });
-                    }
-                    currentRot = rot;
-                    currentKey = key;
-                    currentPages = [p];
-                  }
-                }
-                if (currentPages.length > 0) {
-                  groups.push({ rotation: currentRot, pages: currentPages });
-                }
-
-                const pageRangeLabel = (pages: number[]): string =>
-                  pages.length === 1 ? `Page ${pages[0]}` : `Page ${pages[0]}-${pages[pages.length - 1]}`;
-
-                // 検索時は一致するページだけを残し、残らないローテは丸ごと畳む。
-                // 見出しの人数・ページ範囲はローテ本来の情報なので絞り込み前の g.pages を使う。
-                const visibleGroups = groups
-                  .map(g => ({ ...g, visiblePages: g.pages.filter(matchesPageQuery) }))
-                  .filter(g => g.visiblePages.length > 0);
-                if (visibleGroups.length === 0) {
-                  return <div className="text-center text-sm text-gray-400 italic py-8">該当する選手がいません</div>;
-                }
-
-                // 上が最新（直近に追加されたローテーション）になるよう逆順表示
-                return [...visibleGroups].reverse().map((g, gi) => (
-                  <div key={`${g.rotation?.id ?? 'solo'}-${gi}`}>
-                    <div className="flex items-center gap-2 mb-2 px-1">
-                      {g.rotation?.teamName ? (
-                        <span className="max-w-[38%] truncate px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
-                                         text-gray-700 dark:text-gray-200 text-xs font-bold">
-                          {g.rotation.teamName}
-                        </span>
-                      ) : (
-                        <span className="px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 border-dashed
-                                         text-gray-500 dark:text-gray-400 text-xs font-bold">
-                          個人
-                        </span>
-                      )}
-                      <span className="text-xs text-gray-500">
-                        {g.pages.length}選手 / {pageRangeLabel(g.pages)}
-                      </span>
-                      {g.rotation && !selection.selecting && (
-                        <button
-                          onClick={() => run(() => setEditingRotation(g.rotation!))}
-                          className="ml-auto text-xs px-4 py-1 min-h-[44px] rounded-md
-                                     border border-gray-300 dark:border-gray-600
-                                     text-gray-600 dark:text-gray-300
-                                     hover:border-accent hover:text-accent"
-                          title="ローテーション編集"
-                        >
-                          編集
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid gap-3"
-                      style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${THUMB_W + 12}px), 1fr))` }}>
-                      {g.visiblePages.map(page => {
-                        const rec = pageRecords.find(r => r.pageNumber === page);
-                        return (
-                          <ThumbCard
-                            key={page}
-                            rec={rec}
-                            name={pageAthleteName(page)}
-                            apparatus={session.apparatus!}
-                            eJudgeCount={session.eJudgeCount}
-                            isActive={page === currentPage}
-                            {...cardProps(page)}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                ));
-              })()}
-            </div>
+              <SelectionHeaderButtons selection={selection} clip={clip}
+                canSelect={allPageNumbers.some(isSelectable)} onPaste={startPaste} />
+              {/* 選択中は、ページ番号が変わる操作を出さない */}
+              {!selection.selecting && <>
+              <button onClick={addPage}
+                className="px-3 py-1.5 min-h-[44px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
+                           border border-gray-300 dark:border-gray-600 whitespace-nowrap">
+                + 選手を追加
+              </button>
+              <button onClick={openAddRotation}
+                className="px-3 py-1.5 min-h-[44px] rounded-lg bg-accent text-white font-bold text-sm whitespace-nowrap">
+                + ローテ追加
+              </button>
+              {deletedPage && notice?.kind !== 'removed' && (
+                <button onClick={undoDeletePage}
+                  className="px-4 py-1.5 min-h-[44px] rounded-lg bg-amber-100 text-amber-700 font-bold text-sm
+                             dark:bg-amber-900/30 dark:text-amber-300">
+                  削除・切り取りを戻す
+                </button>
+              )}
+              </>}
+            </>
+          }
+          footer={
             <SelectionBar selection={selection}
               visibleIds={allPageNumbers.filter(page => matchesPageQuery(page) && isSelectable(page)).map(pageId)}
-              onCopy={() => copy(selectedPages.map(sheetAt), leaveList)} onCut={() => cutPages(selectedPages, leaveList)} />
+              onCopy={() => copy(selectedPages.map(sheetAt), selection.stop)} onCut={() => cutPages(selectedPages, selection.stop)} />
+          }>
+          <div className="space-y-4">
+            {pageListSort === 'rank' ? (() => {
+              // ランキング順: フラットに並べ替え、未入力は末尾。
+              // 決定点/D/E は高い順、ND は少ない順（=良い順）
+              const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
+              const entries = allPages.map(page => {
+                const rec = pageRecords.find(r => r.pageNumber === page);
+                const ds = rec?.digitalScores;
+                const d = ds?.d;
+                const eFinal = ds ? getEFinal(ds) : undefined;
+                const nd = ds?.nd;
+                const final = ds ? calcFinal(ds, session.apparatus!) : undefined;
+                return { page, rec, d, eFinal, nd, final };
+              });
+              const getScore = (e: typeof entries[number]): number | undefined => {
+                if (rankKey === 'final') return e.final;
+                if (rankKey === 'd') return e.d;
+                if (rankKey === 'eFinal') return e.eFinal;
+                // ND: 少ない方が良いので符号反転
+                if (rankKey === 'nd') return typeof e.nd === 'number' ? -e.nd : undefined;
+                return undefined;
+              };
+              // 順位は全ページで付けてから、検索に一致するものだけ表示する
+              const ranked = rankBy(entries, getScore).filter(r => matchesPageQuery(r.item.page));
+              if (ranked.length === 0) {
+                return <div className="text-center text-sm text-gray-400 italic py-8">該当する選手がいません</div>;
+              }
+              return (
+                <div className="grid gap-3"
+                  style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${LIST_COLUMN_W}px), 1fr))` }}>
+                  {ranked.map(r => (
+                    <ThumbCard
+                      key={r.item.page}
+                      rec={r.item.rec}
+                      name={pageAthleteName(r.item.page)}
+                      apparatus={session.apparatus!}
+                      eJudgeCount={session.eJudgeCount}
+                      isActive={r.item.page === currentPage}
+                      rank={r.rank}
+                      {...cardProps(r.item.page)}
+                    />
+                  ))}
+                </div>
+              );
+            })() : (() => {
+              // ページ順に走査し、連続して同じローテに属するページを1グループに。
+              // ローテ無し（個人）も連続するならまとめる。
+              // → 結果としてセッション内に追加した順序で表示される。
+              const recByPage = new Map<number, MemoRecord>();
+              pageRecords.forEach(r => recByPage.set(r.pageNumber, r));
+
+              const resolveRotationForPage = (p: number): Rotation | null => {
+                const rec = recByPage.get(p);
+                if (rec?.rotationId) {
+                  const direct = rotations.find(r => r.id === rec.rotationId);
+                  if (direct) return direct;
+                }
+                if (!rec?.rotationId) {
+                  const byRange = rotations.find(r =>
+                    p >= r.startPage && p < r.startPage + r.athletes.length,
+                  );
+                  if (byRange) return byRange;
+                }
+                return null;
+              };
+
+              const allPages = Array.from({ length: totalPages }, (_, i) => i + 1);
+              const groups: { rotation: Rotation | null; pages: number[] }[] = [];
+              let currentKey: string | null | undefined = undefined;
+              let currentRot: Rotation | null = null;
+              let currentPages: number[] = [];
+              for (const p of allPages) {
+                const rot = resolveRotationForPage(p);
+                const key = rot?.id ?? null;
+                if (key === currentKey) {
+                  currentPages.push(p);
+                } else {
+                  if (currentPages.length > 0) {
+                    groups.push({ rotation: currentRot, pages: currentPages });
+                  }
+                  currentRot = rot;
+                  currentKey = key;
+                  currentPages = [p];
+                }
+              }
+              if (currentPages.length > 0) {
+                groups.push({ rotation: currentRot, pages: currentPages });
+              }
+
+              const pageRangeLabel = (pages: number[]): string =>
+                pages.length === 1 ? `Page ${pages[0]}` : `Page ${pages[0]}-${pages[pages.length - 1]}`;
+
+              // 検索時は一致するページだけを残し、残らないローテは丸ごと畳む。
+              // 見出しの人数・ページ範囲はローテ本来の情報なので絞り込み前の g.pages を使う。
+              const visibleGroups = groups
+                .map(g => ({ ...g, visiblePages: g.pages.filter(matchesPageQuery) }))
+                .filter(g => g.visiblePages.length > 0);
+              if (visibleGroups.length === 0) {
+                return <div className="text-center text-sm text-gray-400 italic py-8">該当する選手がいません</div>;
+              }
+
+            // 上が最新（直近に追加されたローテーション）になるよう逆順表示
+            // key は追加順の番号。後ろに増えても、既にあるグループは作り直さない
+            return [...visibleGroups].reverse().map((g, gi) => (
+                <div key={`${g.rotation?.id ?? 'solo'}-${visibleGroups.length - gi}`}>
+                  <div className="flex items-center gap-2 mb-2 px-1">
+                    {g.rotation?.teamName ? (
+                      <span className="max-w-[38%] truncate px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
+                                       text-gray-700 dark:text-gray-200 text-xs font-bold">
+                        {g.rotation.teamName}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 border-dashed
+                                       text-gray-500 dark:text-gray-400 text-xs font-bold">
+                        個人
+                      </span>
+                    )}
+                    <span className="text-xs text-gray-500">
+                      {g.pages.length}選手 / {pageRangeLabel(g.pages)}
+                    </span>
+                    {g.rotation && !selection.selecting && (
+                      <button
+                        onClick={() => run(() => setEditingRotation(g.rotation!))}
+                        className="ml-auto text-xs px-4 py-1 min-h-[44px] rounded-md
+                                   border border-gray-300 dark:border-gray-600
+                                   text-gray-600 dark:text-gray-300
+                                   hover:border-accent hover:text-accent"
+                        title="ローテーション編集"
+                      >
+                        編集
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid gap-3"
+                    style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${LIST_COLUMN_W}px), 1fr))` }}>
+                    {g.visiblePages.map(page => {
+                      const rec = pageRecords.find(r => r.pageNumber === page);
+                      return (
+                        <ThumbCard
+                          key={page}
+                          rec={rec}
+                          name={pageAthleteName(page)}
+                          apparatus={session.apparatus!}
+                          eJudgeCount={session.eJudgeCount}
+                          isActive={page === currentPage}
+                          {...cardProps(page)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              ));
+            })()}
           </div>
-        </div>
+        </SheetListScreen>
       )}
     </div>
   );

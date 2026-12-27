@@ -57,6 +57,7 @@ src/
 │   ├── NDItemPanel.tsx   # ND 欄のテンキー横に出す ND 項目（ゆか・つり輪・跳馬）
 │   ├── SplitView.tsx     # 2画面表示の親（同じアプリを iframe で2つ並べる）
 │   ├── SheetGate.tsx     # 2画面表示で、同じ用紙を両方で開かせない
+│   ├── SheetListScreen.tsx # 用紙の一覧の画面（3モード共通、全画面。採点画面は裏に残す）と切り替えボタン
 │   ├── SheetSelection.tsx # 一覧で複数の用紙を選ぶときの印・ボタン・下の操作欄
 │   ├── PasteTeamModal.tsx # 大会モードで貼り付けるとき、入れる団体を選ぶ
 │   ├── SheetNotice.tsx   # 削除・切り取り・コピー・貼り付け直後の知らせ（取り消す）
@@ -96,6 +97,7 @@ src/
     ├── appearance.ts     # 画面の配色（白 / 端末に合わせる）を data-theme に反映
     ├── appUpdate.ts      # Service Worker 登録と、ホーム画面でだけ行う更新の切り替え
     ├── releaseNotes.ts   # 更新後の最初の起動で出す変更点（CHANGELOG.md を読む）
+    ├── sessionCaption.ts # 採点画面と一覧に出す「セッション名 日付」
     ├── splitView.ts      # 2画面表示の状態、親子の連絡、もう一方の画面が開いているセッションの確認
     ├── settings.ts       # 全体設定 (penWidth, autoHorizontalLine, fxDefaultHorizontalLines 等)
     ├── renderSheet.ts    # テンプレート描画の共通ロジック（画面とエクスポートで共有）

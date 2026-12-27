@@ -18,7 +18,7 @@ export default function SheetNotice({ notice, onUndo, onClose }: Props) {
   }, [notice, onClose]);
 
   return (
-    <div role="status" className="pointer-events-none absolute inset-x-0 bottom-32 z-40 flex justify-center px-4">
+    <div role="status" className="pointer-events-none absolute inset-x-0 bottom-32 z-[60] flex justify-center px-4">
       {notice && (
         <div className="sheet-notice pointer-events-auto flex max-w-full items-center gap-2 rounded-xl bg-gray-900 py-1 pl-4 pr-1 text-sm font-bold text-white shadow-2xl">
           <span className="line-clamp-2">{notice.text}</span>
