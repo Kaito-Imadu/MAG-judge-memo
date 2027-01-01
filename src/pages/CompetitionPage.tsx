@@ -10,7 +10,7 @@ import SheetThumbnail from '../components/SheetThumbnail';
 import RankingModal from '../components/RankingModal';
 import MissingSession from '../components/MissingSession';
 import AddRotationModal from '../components/AddRotationModal';
-import EditRotationModal from '../components/EditRotationModal';
+import EditRosterModal from '../components/EditRosterModal';
 import { calcFinal, getEFinal, getBonusValue, formatScore, formatNatural, formatBonus, E_FINAL_DECIMALS, FINAL_SCORE_DECIMALS } from '../utils/scoreCalc';
 import { rankBy } from '../hooks/useSessionScores';
 import { hasMemoContent } from '../utils/memoContent';
@@ -129,7 +129,7 @@ export default function CompetitionPage() {
   const [choosingTeam, setChoosingTeam] = useState(false);
   const [showRanking, setShowRanking] = useState(false);
   const [showAddRotation, setShowAddRotation] = useState(false);
-  const [editingRotation, setEditingRotation] = useState<Rotation | null>(null);
+  const [editingRoster, setEditingRoster] = useState(false);
   const [pageListSort, setPageListSort] = useState<'order' | 'rank'>('order');
   const [rankKey, setRankKey] = useState<'final' | 'd' | 'eFinal' | 'nd'>('final');
   const [pageListQuery, setPageListQuery] = useState('');
@@ -235,7 +235,19 @@ export default function CompetitionPage() {
     setDeletedPage(null);
     closeNotice();
     setShowAddRotation(false);
-    setEditingRotation(null);
+  });
+
+  // 編集で並びが変わっても、採点していた選手の用紙を開いたままにする
+  const showEditedRoster = (moved: Map<number, number>) => run(async () => {
+    const records = await refreshRecords();
+    const count = records.at(-1)?.pageNumber ?? 1;
+    setTotalPages(count);
+    setCurrentPage(moved.get(currentPage) ?? Math.min(currentPage, count));
+    setSheetRevision(v => v + 1);
+    setDeletedPage(null);
+    setFocusedPage(null);
+    closeNotice();
+    setEditingRoster(false);
   });
 
   const jumpToPage = (page: number) => {
@@ -461,7 +473,7 @@ export default function CompetitionPage() {
     </>
   );
 
-  const modalOpen = showAddRotation || editingRotation !== null || showRanking || choosingTeam;
+  const modalOpen = showAddRotation || editingRoster || showRanking || choosingTeam;
   const sheetCovered = showPageList || modalOpen;
 
   return (
@@ -528,14 +540,9 @@ export default function CompetitionPage() {
         />
       )}
 
-      {editingRotation && (
-        <EditRotationModal
-          session={session}
-          rotation={editingRotation}
-          teamsEnabled={teamsEnabled}
-          onClose={() => setEditingRotation(null)}
-          onSaved={({ newStart }) => showUpdatedRotation(newStart)}
-        />
+      {editingRoster && (
+        <EditRosterModal session={session} teamsEnabled={teamsEnabled} focusPage={currentPage}
+          onClose={() => setEditingRoster(false)} onSaved={showEditedRoster} />
       )}
 
       {showPageList && (
@@ -573,6 +580,11 @@ export default function CompetitionPage() {
                 canSelect={allPageNumbers.some(isSelectable)} onPaste={startPaste} />
               {/* 選択中は、ページ番号が変わる操作を出さない */}
               {!selection.selecting && <>
+              <button onClick={() => run(() => setEditingRoster(true))} disabled={pageRecords.length === 0}
+                className="min-h-[44px] whitespace-nowrap rounded-lg border-2 border-accent bg-white px-3 text-sm font-bold text-accent
+                           disabled:opacity-40 dark:bg-gray-700 dark:text-sky-300">
+                ✎ 選手・順番を編集
+              </button>
               <button onClick={addPage}
                 className="px-3 py-1.5 min-h-[44px] rounded-lg bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-200 font-bold text-sm
                            border border-gray-300 dark:border-gray-600 whitespace-nowrap">
@@ -702,7 +714,7 @@ export default function CompetitionPage() {
             // key は追加順の番号。後ろに増えても、既にあるグループは作り直さない
             return [...visibleGroups].reverse().map((g, gi) => (
                 <div key={`${g.rotation?.id ?? 'solo'}-${visibleGroups.length - gi}`}>
-                  <div className="flex items-center gap-2 mb-2 px-1">
+                  <div className="flex items-center gap-3 mb-2 px-1">
                     {g.rotation?.teamName ? (
                       <span className="max-w-[38%] truncate px-2 py-1 rounded-md border border-gray-400 dark:border-gray-500
                                        text-gray-700 dark:text-gray-200 text-xs font-bold">
@@ -717,18 +729,6 @@ export default function CompetitionPage() {
                     <span className="text-xs text-gray-500">
                       {g.pages.length}選手 / {pageRangeLabel(g.pages)}
                     </span>
-                    {g.rotation && !selection.selecting && (
-                      <button
-                        onClick={() => run(() => setEditingRotation(g.rotation!))}
-                        className="ml-auto text-xs px-4 py-1 min-h-[44px] rounded-md
-                                   border border-gray-300 dark:border-gray-600
-                                   text-gray-600 dark:text-gray-300
-                                   hover:border-accent hover:text-accent"
-                        title="ローテーション編集"
-                      >
-                        編集
-                      </button>
-                    )}
                   </div>
                   <div className="grid gap-3"
                     style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${LIST_COLUMN_W}px), 1fr))` }}>
